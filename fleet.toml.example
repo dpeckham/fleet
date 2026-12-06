@@ -1,0 +1,26 @@
+# Copy to ignored fleet.toml and chmod 600, or set FLEET_CONFIG to a private file.
+# This records infrastructure, never application repos or agent commands.
+
+[host.mac]
+backend = "lima"
+address = "local"
+
+# Optional remote host. SSH must already be configured; fleet never copies a
+# private key or creates an organization-wide Tailscale API credential.
+# [host.remote-mac]
+# backend = "lima"
+# address = "host.example"
+# user = "operator"
+# identity = "/private/path/to/client-key"
+
+# Incus registration is for read-only status; provisioning belongs to OpenTofu.
+# [host.linux]
+# backend = "incus"
+# address = "host.example"
+# user = "operator"
+# project = "fleet-services"
+
+[vm.service]
+host = "mac"
+template = "infra/lima/service.yaml"
+autostart = "none" # none, login, boot; boot requires existing noninteractive sudo

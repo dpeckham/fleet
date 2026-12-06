@@ -1,0 +1,26 @@
+# Fleet working rules
+
+- Fleet supports Linux **and macOS**. Preserve Lima infrastructure support.
+- NixOS owns Linux host/guest OS configuration. OpenTofu owns Incus resources.
+  Do not manage the same resource through NixOS preseed and OpenTofu.
+- Hardware inventory, serials, disk identifiers, real hostnames/IPs, SSH identities,
+  private host modules, tfvars, state and saved plans must never enter Git.
+  Use an external private directory or ignored `private/`. Inspect proposed Git
+  changes before staging; `.gitignore` is not a secret scanner.
+- Nix expressions and the Nix store are not secret storage. Application secrets
+  are generated/injected at runtime and backed up privately.
+- Never install an OS, partition/format disks, apply an infrastructure plan,
+  destroy/replace an instance, or run hardware discovery on a live remote host
+  without explicit authorization for that operation.
+- Application/coding agents must not receive the host's Incus socket, OpenTofu
+  state, management credentials, or broad filesystem mounts.
+- Bot/workflow definitions belong in `dave-bots`; bookkeeping MCP code belongs
+  in its existing application repository. This repo deploys those applications.
+- Pin upstream source, provider versions and application images. No `curl | sh`,
+  automatic upstream installers or moving `latest` images in active services.
+- Host SSH is non-root and public-key-only, with final `ssh-mldsa44-ed25519`
+  signatures and hybrid post-quantum key exchange. `ed25519-sk` is not PQ.
+- Use mise for local development tooling; NixOS declares deployed OS packages.
+- Validate with `mise run test`, `mise run infra:validate`, NixOS derivation
+  evaluation, and `mise run infra:compose` on a Nix-capable machine.
+  Distinguish static/mocked validation from actual image builds and hardware boots.

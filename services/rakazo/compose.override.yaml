@@ -1,0 +1,41 @@
+# Keep upstream migrations, healthchecks, resource limits and per-service credentials.
+# Computers and their root-equivalent Docker supervisor are deliberately not started.
+services:
+  computer:
+    profiles: [disabled-computers]
+  supervisor:
+    profiles: [disabled-computers]
+  api:
+    image: ghcr.io/elie222/rakazo/app@sha256:4acf1b814c3026e12a296d122c5427f4c90560deed9361dce65a2f0f3f295217
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      data-init: {condition: service_completed_successfully}
+      migrate: {condition: service_completed_successfully}
+    environment:
+      SANDBOX_PROVIDER: none
+      SANDBOX_SUPERVISOR_URL: ""
+      COMPUTER_SETTINGS_ENABLED: "false"
+      MCP_STDIO_ENABLED: "false"
+      SIGNUPS_ENABLED: "false"
+      RAKAZO_FIRST_ACCOUNT_SETUP: "true"
+      ANALYTICS_PROVIDER: none
+      OTEL_CAPTURE_CONTENT: "false"
+  worker:
+    image: ghcr.io/elie222/rakazo/app@sha256:4acf1b814c3026e12a296d122c5427f4c90560deed9361dce65a2f0f3f295217
+    depends_on: !override
+      postgres: {condition: service_healthy}
+      data-init: {condition: service_completed_successfully}
+      api: {condition: service_healthy}
+    environment:
+      SANDBOX_PROVIDER: none
+      SANDBOX_SUPERVISOR_URL: ""
+      MCP_STDIO_ENABLED: "false"
+      ANALYTICS_PROVIDER: none
+      OTEL_CAPTURE_CONTENT: "false"
+  migrate:
+    image: ghcr.io/elie222/rakazo/app@sha256:4acf1b814c3026e12a296d122c5427f4c90560deed9361dce65a2f0f3f295217
+  web:
+    image: ghcr.io/elie222/rakazo/app@sha256:4acf1b814c3026e12a296d122c5427f4c90560deed9361dce65a2f0f3f295217
+    ports: !override ["127.0.0.1:5173:5173"]
+  data-init:
+    image: busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec

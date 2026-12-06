@@ -1,0 +1,10 @@
+{
+  "minimumVersion": "10.6p2",
+  "publicKeyAlgorithm": "ssh-mldsa44-ed25519",
+  "keyType": "mldsa44-ed25519",
+  "kexAlgorithms": [
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com"
+  ]
+}

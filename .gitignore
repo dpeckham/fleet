@@ -1,0 +1,86 @@
+# Ignore rules are a guardrail, not a secret scanner. Review every staged diff.
+
+# Machine inventory, discovered hardware, private modules and local overrides.
+private/
+fleet.toml
+fleet.toml.*
+fleet.*.toml
+!fleet.toml.example
+hardware.json
+host-settings.json
+hardware-configuration.nix
+!nix/fixtures/hardware-configuration.nix
+/host.nix
+mise.local.toml
+.mise.local.toml
+
+# Runtime environment files and authentication material. Examples are public
+# only after review; never rename a real secret file to bypass these rules.
+*.env
+.env.*
+!*.env.example
+!.env.example
+*.key
+*.pem
+*.pub
+*.p12
+*.pfx
+*.ppk
+id_rsa*
+id_ecdsa*
+id_ed25519*
+id_mldsa*
+.ssh/
+.incus/
+
+# OpenTofu: keep provider locks, never state, plans, credentials or real tfvars.
+.terraform/
+*.tfstate*
+*.tfvars*
+!*.tfvars.example
+!*.tfvars.json.example
+*.tfplan*
+*.plan
+*.plan.json
+tfplan
+crash.log
+crash.*.log
+.terraformrc
+terraform.rc
+.tofurc
+tofu.rc
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Nix build outputs and VM media.
+/result
+/result-*
+*.qcow2
+*.qcow2.*
+*.iso
+*.img
+*.raw
+.lima/
+/metadata.tar.xz
+
+# Local Python environments, test/build outputs and logs.
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+build/
+dist/
+*.egg-info/
+*.log
+
+# macOS filesystem metadata.
+.DS_Store
+._*

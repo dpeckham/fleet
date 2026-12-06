@@ -1,0 +1,198 @@
+"""Exercise bootstrap orchestration without root, a live host, or infrastructure writes."""
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("bootstrap", ROOT / "scripts/bootstrap.py")
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+
+
+def source_fixture(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    for name in bootstrap.PUBLIC_INPUTS:
+        target = source / name
+        if name.endswith(".nix") or name.endswith(".lock"):
+            target.write_text("{}")
+        else:
+            target.mkdir()
+    incus = source / "infra/incus"
+    incus.mkdir()
+    (incus / "main.tf").write_text("# synthetic")
+    (incus / ".terraform.lock.hcl").write_text("# synthetic lock")
+    return source
+
+
+def test_dry_run_does_not_inspect_or_change_host(tmp_path):
+    state = tmp_path / "must-not-exist"
+    result = subprocess.run([
+        sys.executable, str(ROOT / "scripts/bootstrap.py"),
+        "--source", str(ROOT), "--state-dir", str(state), "--dry-run",
+    ], capture_output=True, text=True)
+    assert result.returncode == 0
+    assert "not a live installer" in result.stdout
+    assert not state.exists()
+
+
+def test_nix_launcher_keeps_script_and_supporting_files_together():
+    flake = (ROOT / "flake.nix").read_text()
+    assert '${self.outPath}/scripts/bootstrap.py --source ${self.outPath} "$@"' in flake
+    assert "${./scripts/bootstrap.py}" not in flake
+    assert "${bootstrap}/bin/fleet-bootstrap --dry-run" in flake
+
+
+def test_bridge_selection_avoids_current_networks():
+    assert bootstrap.select_bridge([{"dst": "10.73.0.0/16"}, {"dst": "default"}]) == "10.74.0.1/24"
+    with pytest.raises(ValueError, match="No candidate"):
+        bootstrap.select_bridge([{"dst": "10.0.0.0/8"}])
+
+
+def test_private_directory_rejects_symlink(tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlinks"):
+        bootstrap.private_directory(link)
+
+
+def test_public_key_can_be_pasted_without_copying_a_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap.pwd, "getpwnam", lambda _: SimpleNamespace(pw_dir=str(tmp_path)))
+    key = "ssh-mldsa44-ed25519 AAAA synthetic-unit-fixture"
+    monkeypatch.setattr("builtins.input", lambda _: key)
+    monkeypatch.setattr(bootstrap, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    assert bootstrap.authorized_keys("operator", str(tmp_path / "missing")) == [key]
+
+
+def test_private_key_paste_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap.pwd, "getpwnam", lambda _: SimpleNamespace(pw_dir=str(tmp_path)))
+    monkeypatch.setattr("builtins.input", lambda _: "-----BEGIN OPENSSH PRIVATE KEY-----")
+    with pytest.raises(ValueError, match="Only a public key"):
+        bootstrap.authorized_keys("operator", str(tmp_path / "missing"))
+
+
+@pytest.mark.parametrize("algorithm", [
+    "ssh-ed25519", "sk-ssh-ed25519@openssh.com", "ssh-mldsa44-ed25519@openssh.com",
+])
+def test_non_final_or_classical_admin_keys_are_rejected(algorithm):
+    with pytest.raises(ValueError, match="Strict post-quantum"):
+        bootstrap.validate_admin_keys([f"{algorithm} AAAA synthetic"])
+
+
+def test_source_snapshot_excludes_private_runtime_files(tmp_path):
+    source = source_fixture(tmp_path)
+    (source / "infra/incus/private.tfvars").write_text("SECRET")
+    (source / "infra/incus/.terraform").mkdir()
+    (source / "services/.env").write_text("SECRET")
+    state = tmp_path / "state"
+    state.mkdir()
+    snapshot = bootstrap.snapshot(source, state)
+    assert (snapshot / "infra/incus/main.tf").exists()
+    assert not (snapshot / "infra/incus/private.tfvars").exists()
+    assert not (snapshot / "infra/incus/.terraform").exists()
+    assert not (snapshot / "services/.env").exists()
+    assert bootstrap.snapshot(source, state) == snapshot
+
+
+def test_command_failure_stops_orchestration(monkeypatch):
+    monkeypatch.setattr(bootstrap.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=7))
+    with pytest.raises(RuntimeError, match="no later phase"):
+        bootstrap.run(["synthetic-command"])
+
+
+def test_current_source_pointer_preserves_operator_files(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    bootstrap.record_current(source, tmp_path)
+    assert (tmp_path / "current").resolve() == source
+    (tmp_path / "current").unlink()
+    (tmp_path / "current").write_text("operator work")
+    with pytest.raises(ValueError, match="Refusing"):
+        bootstrap.record_current(source, tmp_path)
+    assert (tmp_path / "current").read_text() == "operator work"
+
+
+@pytest.fixture
+def orchestration(tmp_path, monkeypatch):
+    source = source_fixture(tmp_path)
+    state = tmp_path / "state"
+    state.mkdir(mode=0o700)
+    private = state / "private"
+    private.mkdir(mode=0o700)
+    (private / "infra.tfvars.json").write_text("{}")
+    calls = []
+    scenario = {"plan_code": 2, "guest_current": "/nix/store/desired", "decline": None}
+
+    def fake_run(command, **kwargs):
+        command = [str(item) for item in command]
+        calls.append(command)
+        stdout, returncode = "", 0
+        if command[-3:] == ["tailscale", "status", "--json"]:
+            stdout = json.dumps({"BackendState": "Running", "Self": {"DNSName": "rakazo.example.ts.net."}})
+        elif command[:3] == ["nix", "eval", "--raw"]:
+            stdout = "/nix/store/desired"
+        elif "readlink" in command:
+            stdout = scenario["guest_current"]
+        elif "cat" in command:
+            stdout = "WEB_ORIGIN=http://127.0.0.1:5173\n"
+        elif "plan" in command:
+            returncode = scenario["plan_code"]
+        return SimpleNamespace(stdout=stdout, returncode=returncode)
+
+    monkeypatch.setattr(bootstrap, "run", fake_run)
+    monkeypatch.setattr(bootstrap, "approve", lambda text: not (
+        scenario["decline"] and text.startswith(scenario["decline"])
+    ))
+    return source, state, private, calls, scenario
+
+
+def test_orchestrates_provisioning_without_mutating_source(orchestration):
+    source, state, private, calls, _ = orchestration
+    before = sorted(str(path.relative_to(source)) for path in source.rglob("*"))
+    bootstrap.converge(source, state, private)
+    assert any("apply" in call for call in calls)
+    assert any("fleet-rakazo-configure" in call for call in calls)
+    assert any("check" in call and "fleet-rakazo" in call for call in calls)
+    assert (state / "tofu/work" / source.name / "main.tf").exists()
+    assert before == sorted(str(path.relative_to(source)) for path in source.rglob("*"))
+    assert not any("fleet-rakazo-update" in item for call in calls for item in call)
+
+
+def test_declined_host_activation_never_provisions(orchestration):
+    source, state, private, calls, scenario = orchestration
+    scenario["decline"] = "Activate"
+    with pytest.raises(ValueError, match="activation declined"):
+        bootstrap.converge(source, state, private)
+    assert not any(call[0] == "tofu" for call in calls)
+
+
+def test_declined_plan_never_applies_or_configures_guest(orchestration):
+    source, state, private, calls, scenario = orchestration
+    scenario["decline"] = "Apply"
+    with pytest.raises(ValueError, match="apply declined"):
+        bootstrap.converge(source, state, private)
+    assert not any("apply" in call for call in calls)
+    assert not any("fleet-rakazo-configure" in call for call in calls)
+
+
+def test_no_change_plan_does_not_apply(orchestration):
+    source, state, private, calls, scenario = orchestration
+    scenario["plan_code"] = 0
+    bootstrap.converge(source, state, private)
+    assert not any("apply" in call for call in calls)
+
+
+def test_existing_guest_update_requires_approval(orchestration):
+    source, state, private, calls, scenario = orchestration
+    scenario.update(guest_current="/nix/store/older", decline="Update")
+    with pytest.raises(ValueError, match="Guest update declined"):
+        bootstrap.converge(source, state, private)
+    assert not any("fleet-rakazo-update" in item for call in calls for item in call)

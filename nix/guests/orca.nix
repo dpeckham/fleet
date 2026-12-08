@@ -2,10 +2,16 @@
 let
   orca = pkgs.callPackage ../packages/orca-server.nix { };
   port = 6768;
-  # Per-terminal ceiling, sized for the default 2 GiB guest: one runaway build
-  # is killed before it takes the server and the OS with it. Raise it together
-  # with the private orca_memory setting.
-  terminalMemory = "1G";
+  serve = pkgs.writeShellScript "orca-serve" ''
+    # Cap each terminal at half of this guest's memory, whatever size the VM was
+    # given: one runaway build is killed before it takes the server and the OS
+    # with it.
+    while read -r key value _; do
+      if [ "$key" = MemTotal: ]; then total_kb=$value; fi
+    done < /proc/meminfo
+    export ORCA_TERMINAL_MEMORY_MAX="$(( total_kb / 2 ))K"
+    exec ${orca}/bin/orca-ide serve --supervise --no-pairing --port ${toString port} --refuse-public
+  '';
   # Orca and its CLI live in the orca user's systemd session; guest
   # administration arrives as root through incus exec, with a bare environment.
   manage = pkgs.writeShellApplication {
@@ -81,13 +87,10 @@ in {
       StartLimitIntervalSec = 900;
       StartLimitBurst = 5;
     };
-    environment = {
-      ORCA_TELEMETRY_DISABLED = "1";
-      ORCA_TERMINAL_MEMORY_MAX = terminalMemory;
-    };
+    environment.ORCA_TELEMETRY_DISABLED = "1";
     serviceConfig = {
       # A login shell, so terminals and agents see the same PATH the user does.
-      ExecStart = "${pkgs.runtimeShell} -lc 'exec ${orca}/bin/orca-ide serve --supervise --no-pairing --port ${toString port} --refuse-public'";
+      ExecStart = "${pkgs.runtimeShell} -lc 'exec ${serve}'";
       Restart = "on-failure";
       RestartSec = 10;
       TimeoutStopSec = 90;

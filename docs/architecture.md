@@ -39,9 +39,10 @@ NixOS does not preseed the same Incus resources OpenTofu owns.
 The VM starts deliberately small: 2 vCPUs, 2 GiB and a 20-GiB sparse disk. That
 fits the Orca server and light agent work; agents and their builds, not the server,
 set the real need. These are adjustable workload defaults in the private tfvars,
-not checked-in hardware inventory. The guest adds compressed swap and caps each
-Orca terminal's memory so one runaway build does not take the VM down; raise that
-cap (`terminalMemory` in `nix/guests/orca.nix`) together with the VM's memory.
+not checked-in hardware inventory. Raise them there; the VM picks up a new size
+at its next restart. The guest adds compressed swap and caps each Orca terminal
+at half of the guest's memory, whatever its size, so one runaway build does not
+take the VM down.
 
 The NixOS guest keeps OS provisioning declarative and avoids apt/cloud-init drift.
 The Orca server is the upstream release tarball, pinned by version and content hash

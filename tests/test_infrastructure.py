@@ -112,6 +112,13 @@ def test_orca_guest_keeps_agents_away_from_root_and_the_network_edge():
     assert "--refuse-public" in guest
 
 
+def test_orca_terminal_cap_follows_the_guest_size_not_a_fixed_number():
+    guest = (ROOT / "nix/guests/orca.nix").read_text()
+    # VM sizing is a private setting; a fixed cap here would silently disagree with it.
+    assert 'export ORCA_TERMINAL_MEMORY_MAX="$(( total_kb / 2 ))K"' in guest
+    assert not re.search(r'ORCA_TERMINAL_MEMORY_MAX\s*=\s*"?[0-9]', guest)
+
+
 def test_orca_vm_gets_only_a_root_disk_and_a_private_nic():
     infra = (ROOT / "infra/incus/main.tf").read_text()
     profile = infra[infra.index('resource "incus_profile" "orca"'):infra.index('resource "incus_image" "orca"')]

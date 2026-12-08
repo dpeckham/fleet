@@ -12,6 +12,11 @@ let
     export ORCA_TERMINAL_MEMORY_MAX="$(( total_kb / 2 ))K"
     exec ${orca}/bin/orca-ide serve --supervise --no-pairing --port ${toString port} --refuse-public
   '';
+  deployKey = pkgs.writeShellApplication {
+    name = "fleet-orca-deploy-key";
+    runtimeInputs = [ pkgs.coreutils pkgs.gnugrep pkgs.openssh pkgs.git ];
+    text = builtins.readFile ../../services/orca/deploy-key.sh;
+  };
   # Orca and its CLI live in the orca user's systemd session; guest
   # administration arrives as root through incus exec, with a bare environment.
   manage = pkgs.writeShellApplication {
@@ -20,7 +25,7 @@ let
     text = ''
       [ "$(id -u)" = 0 ] || { echo "Run as root." >&2; exit 1; }
       cd ${config.users.users.orca.home}
-      session=(runuser -u orca -- env "XDG_RUNTIME_DIR=/run/user/${toString config.users.users.orca.uid}")
+      session=(runuser -u orca -- env "HOME=${config.users.users.orca.home}" "XDG_RUNTIME_DIR=/run/user/${toString config.users.users.orca.uid}")
       listening() { (exec 3<>/dev/tcp/127.0.0.1/${toString port}) 2>/dev/null; }
       case "''${1:-}" in
         check)
@@ -41,7 +46,9 @@ let
         # Login shells, so both see the PATH and loader settings the server has.
         cli) shift; exec "''${session[@]}" bash -lc "exec orca-ide \"\$@\"" orca-ide "$@" ;;
         shell) exec "''${session[@]}" bash -l ;;
-        *) echo "Usage: fleet-orca {check|restart|shell|cli <orca-ide arguments>}" >&2; exit 1 ;;
+        # Prints the public key to register on GitHub; the private key stays here.
+        deploy-key) shift; exec "''${session[@]}" ${deployKey}/bin/fleet-orca-deploy-key "$@" ;;
+        *) echo "Usage: fleet-orca {check|restart|shell|deploy-key <owner>/<repository>|cli <orca-ide arguments>}" >&2; exit 1 ;;
       esac
     '';
   };
@@ -71,12 +78,28 @@ in {
     linger = true;
   };
   security.sudo.enable = false;
+  # Agents must never be asked whether to trust a host. This is the Ed25519 host
+  # key GitHub publishes at https://api.github.com/meta.
+  programs.ssh.knownHosts."github.com".publicKey =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
   # Orca's bundled Node and helpers run unmodified (see the package), and so do
   # the tools agents download: both need the conventional Linux loader.
   programs.nix-ld.enable = true;
   environment.localBinInPath = true;
   zramSwap.enable = true;
-  environment.systemPackages = [ orca manage pkgs.git ];
+  environment.systemPackages = [ orca manage pkgs.git pkgs.mise ];
+  # mise supplies each project's toolchain. Its shims go on the login PATH, which
+  # the Orca server and the commands agents run inherit; a shell someone types
+  # into gets full activation.
+  environment.loginShellInit = ''
+    eval "$(${pkgs.mise}/bin/mise activate bash --shims)"
+  '';
+  programs.bash.interactiveShellInit = ''
+    eval "$(${pkgs.mise}/bin/mise activate bash)"
+  '';
+  # On NixOS mise compiles Node and Python from source unless told otherwise,
+  # because prebuilt binaries normally cannot run. Here nix-ld runs them.
+  environment.variables.MISE_ALL_COMPILE = "false";
 
   # Orca's own `serve service install` unit, declared instead of generated.
   systemd.user.services.orca-serve = {

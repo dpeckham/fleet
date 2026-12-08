@@ -51,7 +51,9 @@ start if they differ from the release, so the package ships them unmodified and 
 guest enables `nix-ld` to give its bundled Node the conventional Linux loader. The
 same loader lets tools that agents download run. The service is Orca's own
 per-user unit (`orca serve --supervise`), declared in Nix instead of generated,
-with telemetry disabled.
+with telemetry disabled. The guest also provides `mise` for each project's
+toolchain, with its shims on the login `PATH` so that the server, and the
+commands agents run without an interactive shell, find those tools.
 
 ## Trust boundaries
 

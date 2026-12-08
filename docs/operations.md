@@ -61,6 +61,25 @@ unused link is reused until `--rotate` replaces it. List and revoke access with
 Agent CLIs are not installed or signed in by fleet. Whatever is added there runs
 with the `orca` user's permissions and the guest's network access.
 
+## Give the guest access to a repository
+
+From a computer with the GitHub CLI signed in as the repository's owner:
+
+```sh
+ssh <host> sudo incus --project fleet-services exec orca -- fleet-orca deploy-key <owner>/<repository> |
+  gh repo deploy-key add - --repo <owner>/<repository> --allow-write --title "orca guest"
+```
+
+The first half creates a key for that one repository in the `orca` user's home,
+if there is none yet, and prints its public half. The second registers it on
+GitHub as a deploy key that may push. The private key never leaves the guest and
+has no passphrase, so anything running as `orca` can use it; its reach is that one
+repository. Afterwards the repository's ordinary GitHub URLs work in the guest.
+
+A deploy key is Git only: it cannot open pull requests or read issues. Remove
+access by deleting the key in the repository's settings on GitHub. Running the
+command again prints the same key; it does not create another.
+
 ## Rebuild the host
 
 From `/var/lib/fleet/current`, after reviewing the configuration and private hardware module:

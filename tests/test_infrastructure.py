@@ -112,6 +112,16 @@ def test_orca_guest_keeps_agents_away_from_root_and_the_network_edge():
     assert "--refuse-public" in guest
 
 
+def test_orca_guest_makes_mise_tools_visible_outside_interactive_shells():
+    guest = (ROOT / "nix/guests/orca.nix").read_text()
+    assert "pkgs.mise" in guest
+    # Agents run commands without a prompt, so prompt-time activation alone is not enough.
+    assert "mise activate bash --shims" in guest
+    assert "environment.loginShellInit" in guest
+    # Without this, mise on NixOS builds Node and Python from source on every install.
+    assert 'environment.variables.MISE_ALL_COMPILE = "false";' in guest
+
+
 def test_orca_terminal_cap_follows_the_guest_size_not_a_fixed_number():
     guest = (ROOT / "nix/guests/orca.nix").read_text()
     # VM sizing is a private setting; a fixed cap here would silently disagree with it.
@@ -132,12 +142,15 @@ def test_existing_mac_backend_is_preserved():
     assert "lima" in BACKENDS
 
 
-@pytest.mark.parametrize("module,dependencies", [
-    ("nix/host.nix", ["pkgs.coreutils", "pkgs.util-linux"]),
-    ("nix/guests/orca.nix", ["pkgs.coreutils", "pkgs.util-linux", "pkgs.systemd"]),
+@pytest.mark.parametrize("module,helper,dependencies", [
+    ("nix/host.nix", "fleet-orca-update", ["pkgs.coreutils", "pkgs.util-linux"]),
+    ("nix/guests/orca.nix", "fleet-orca", ["pkgs.coreutils", "pkgs.util-linux", "pkgs.systemd"]),
+    ("nix/guests/orca.nix", "fleet-orca-deploy-key", ["pkgs.coreutils", "pkgs.openssh", "pkgs.git"]),
 ])
-def test_privileged_helpers_declare_noninteractive_command_dependencies(module, dependencies):
+def test_privileged_helpers_declare_noninteractive_command_dependencies(module, helper, dependencies):
     content = (ROOT / module).read_text()
-    runtime_inputs = re.search(r"runtimeInputs = \[(.*?)\];", content, re.DOTALL).group(1).split()
+    # incus exec gives a helper a bare PATH, so each must name what it calls.
+    declared = content[content.index(f'name = "{helper}";'):]
+    runtime_inputs = re.search(r"runtimeInputs = \[(.*?)\];", declared, re.DOTALL).group(1).split()
     for dependency in dependencies:
         assert dependency in runtime_inputs

@@ -29,6 +29,8 @@ PHASES = (
 )
 PUBLIC_INPUTS = ("flake.nix", "flake.lock", "nix", "infra", "services", "scripts")
 SSH_POLICY = json.loads((Path(__file__).resolve().parents[1] / "services/ssh/policy.json").read_text())
+SIGNATURE_ALGORITHMS = tuple(entry["algorithm"] for entry in SSH_POLICY["signatures"])
+ACCEPTED_KEYS = " or ".join(SIGNATURE_ALGORITHMS)
 
 
 def run(command, *, capture=False, allowed=(0,), env=None):
@@ -130,6 +132,11 @@ def administrator(requested):
     return user
 
 
+def policy_key(key):
+    """Whether an authorized_keys line is a bare public key of a policy signature type."""
+    return isinstance(key, str) and key.startswith(tuple(f"{algorithm} " for algorithm in SIGNATURE_ALGORITHMS))
+
+
 def authorized_keys(user, requested):
     home = Path(pwd.getpwnam(user).pw_dir)
     candidates = [Path(requested)] if requested else [
@@ -140,15 +147,15 @@ def authorized_keys(user, requested):
         if path.is_file():
             keys.extend(line.strip() for line in path.read_text().splitlines()
                         if line.strip() and not line.lstrip().startswith("#"))
-    # Auto-discovery may skip old keys, but an explicitly supplied file must
-    # satisfy the policy in full rather than silently discarding its contents.
+    # Auto-discovery may skip keys outside the policy, but an explicitly supplied
+    # file must satisfy it in full rather than silently discarding its contents.
     if not requested:
-        keys = [key for key in keys if key.startswith(SSH_POLICY["publicKeyAlgorithm"] + " ")]
+        keys = [key for key in keys if policy_key(key)]
     elif keys:
         validate_admin_keys(keys)
         return list(dict.fromkeys(keys))
     if not keys:
-        answer = input("Paste your ssh-mldsa44-ed25519 public key, or enter its file path: ").strip()
+        answer = input(f"Paste your {ACCEPTED_KEYS} public key, or enter its file path: ").strip()
         if "PRIVATE KEY" in answer:
             raise ValueError("Only a public key is accepted. Never paste a private key.")
         if re.match(r"^(ssh|ecdsa|sk)-", answer):
@@ -162,12 +169,13 @@ def authorized_keys(user, requested):
 
 
 def validate_admin_keys(keys):
-    algorithm = SSH_POLICY["publicKeyAlgorithm"]
     if not isinstance(keys, list) or not keys or any(
-        not isinstance(key, str) or not key.startswith(algorithm + " ")
-        or "\n" in key or "\r" in key for key in keys
+        not policy_key(key) or "\n" in key or "\r" in key for key in keys
     ):
-        raise ValueError("Strict post-quantum authentication requires ssh-mldsa44-ed25519, not ed25519-sk.")
+        raise ValueError(
+            f"Administrator keys must be {ACCEPTED_KEYS}; ed25519-sk, RSA, ECDSA "
+            "and experimental ML-DSA keys are not accepted."
+        )
     with tempfile.TemporaryDirectory(prefix="fleet-public-key-") as directory:
         for index, key in enumerate(keys):
             path = Path(directory) / str(index)

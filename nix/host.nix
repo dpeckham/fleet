@@ -2,6 +2,9 @@
 let
   cfg = config.fleet;
   sshPolicy = builtins.fromJSON (builtins.readFile ../services/ssh/policy.json);
+  signatureAlgorithms = map (signature: signature.algorithm) sshPolicy.signatures;
+  # sshd takes these as one comma-separated value, most preferred first.
+  signatureList = lib.concatStringsSep "," signatureAlgorithms;
   update = pkgs.writeShellApplication {
     name = "fleet-rakazo-update";
     runtimeInputs = [ pkgs.coreutils config.virtualisation.incus.clientPackage pkgs.nix pkgs.util-linux ];
@@ -43,14 +46,14 @@ in {
       {
         assertion = cfg.evaluationOnly || (
           cfg.adminKeys != [] && lib.all
-            (key: lib.hasPrefix "${sshPolicy.publicKeyAlgorithm} " key
+            (key: lib.any (algorithm: lib.hasPrefix "${algorithm} " key) signatureAlgorithms
               && !(lib.hasInfix "example-only" key)) cfg.adminKeys
         );
-        message = "Supply real ssh-mldsa44-ed25519 administrator public keys; ed25519-sk is not post-quantum.";
+        message = "Supply real administrator public keys of type ${lib.concatStringsSep " or " signatureAlgorithms}; ed25519-sk, RSA and ECDSA keys are not accepted.";
       }
       {
-        assertion = lib.versionAtLeast config.services.openssh.package.version sshPolicy.minimumVersion;
-        message = "Strict post-quantum SSH requires OpenSSH 10.6p2 or newer.";
+        assertion = lib.versionAtLeast config.services.openssh.package.version sshPolicy.hostMinimumVersion;
+        message = "The host SSH policy requires OpenSSH ${sshPolicy.hostMinimumVersion} or newer.";
       }
       {
         assertion = config.services.openssh.enable
@@ -58,10 +61,10 @@ in {
           && !config.services.openssh.settings.PasswordAuthentication
           && !config.services.openssh.settings.KbdInteractiveAuthentication
           && config.services.openssh.settings.PermitRootLogin == "no"
-          && config.services.openssh.settings.PubkeyAcceptedAlgorithms == sshPolicy.publicKeyAlgorithm
-          && config.services.openssh.settings.HostKeyAlgorithms == sshPolicy.publicKeyAlgorithm
+          && config.services.openssh.settings.PubkeyAcceptedAlgorithms == signatureList
+          && config.services.openssh.settings.HostKeyAlgorithms == signatureList
           && config.services.openssh.settings.KexAlgorithms == sshPolicy.kexAlgorithms;
-        message = "Host SSH must remain key-only, non-root, and post-quantum without classical fallback.";
+        message = "Host SSH must remain key-only and non-root, with policy signatures and no classical key exchange.";
       }
     ];
     system.stateVersion = "26.05";
@@ -91,10 +94,12 @@ in {
       enable = true;
       openFirewall = false;
       authorizedKeysInHomedir = false;
-      hostKeys = [{
-        type = sshPolicy.keyType;
-        path = "/etc/ssh/ssh_host_mldsa44_ed25519_key";
-      }];
+      # One host key per policy signature algorithm, so a client limited to
+      # either algorithm can still verify this host's identity.
+      hostKeys = map (signature: {
+        type = signature.keyType;
+        path = "/etc/ssh/ssh_host_${lib.replaceStrings [ "-" ] [ "_" ] signature.keyType}_key";
+      }) sshPolicy.signatures;
       settings = {
         AuthenticationMethods = "publickey";
         PubkeyAuthentication = true;
@@ -105,8 +110,8 @@ in {
         AllowUsers = [ cfg.adminUser ];
         AllowAgentForwarding = false;
         X11Forwarding = false;
-        PubkeyAcceptedAlgorithms = sshPolicy.publicKeyAlgorithm;
-        HostKeyAlgorithms = sshPolicy.publicKeyAlgorithm;
+        PubkeyAcceptedAlgorithms = signatureList;
+        HostKeyAlgorithms = signatureList;
         KexAlgorithms = sshPolicy.kexAlgorithms;
       };
     };

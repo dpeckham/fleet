@@ -18,8 +18,10 @@
   in its existing application repository. This repo deploys those applications.
 - Pin upstream source, provider versions and application images. No `curl | sh`,
   automatic upstream installers or moving `latest` images in active services.
-- Host SSH is non-root and public-key-only, with final `ssh-mldsa44-ed25519`
-  signatures and hybrid post-quantum key exchange. `ed25519-sk` is not PQ.
+- Host SSH is non-root and public-key-only, with hybrid post-quantum key exchange
+  and no classical key-exchange fallback. Signatures are final `ssh-mldsa44-ed25519`
+  or, as an interim until Apple's OpenSSH supports it, `ssh-ed25519`;
+  `services/ssh/policy.json` is the single list. `ed25519-sk` is not accepted.
 - Use mise for local development tooling; NixOS declares deployed OS packages.
 - Validate with `mise run test`, `mise run infra:validate`, NixOS derivation
   evaluation, and `mise run infra:compose` on a Nix-capable machine.

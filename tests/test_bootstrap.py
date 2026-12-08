@@ -64,9 +64,10 @@ def test_private_directory_rejects_symlink(tmp_path):
         bootstrap.private_directory(link)
 
 
-def test_public_key_can_be_pasted_without_copying_a_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("algorithm", ["ssh-mldsa44-ed25519", "ssh-ed25519"])
+def test_public_key_can_be_pasted_without_copying_a_file(tmp_path, monkeypatch, algorithm):
     monkeypatch.setattr(bootstrap.pwd, "getpwnam", lambda _: SimpleNamespace(pw_dir=str(tmp_path)))
-    key = "ssh-mldsa44-ed25519 AAAA synthetic-unit-fixture"
+    key = f"{algorithm} AAAA synthetic-unit-fixture"
     monkeypatch.setattr("builtins.input", lambda _: key)
     monkeypatch.setattr(bootstrap, "run", lambda *a, **k: SimpleNamespace(returncode=0))
     assert bootstrap.authorized_keys("operator", str(tmp_path / "missing")) == [key]
@@ -80,11 +81,31 @@ def test_private_key_paste_is_rejected(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("algorithm", [
-    "ssh-ed25519", "sk-ssh-ed25519@openssh.com", "ssh-mldsa44-ed25519@openssh.com",
+    "sk-ssh-ed25519@openssh.com", "ssh-mldsa44-ed25519@openssh.com", "ssh-rsa",
+    "ecdsa-sha2-nistp256", "ssh-ed25519-cert-v01@openssh.com",
 ])
-def test_non_final_or_classical_admin_keys_are_rejected(algorithm):
-    with pytest.raises(ValueError, match="Strict post-quantum"):
+def test_admin_keys_outside_the_policy_are_rejected(algorithm):
+    with pytest.raises(ValueError, match="Administrator keys must be"):
         bootstrap.validate_admin_keys([f"{algorithm} AAAA synthetic"])
+
+
+def test_admin_key_with_authorized_keys_options_is_rejected():
+    with pytest.raises(ValueError, match="Administrator keys must be"):
+        bootstrap.validate_admin_keys(['command="/bin/sh" ssh-ed25519 AAAA synthetic'])
+
+
+def test_host_adoption_keeps_only_policy_keys_from_existing_authorized_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap.pwd, "getpwnam", lambda _: SimpleNamespace(pw_dir=str(tmp_path)))
+    monkeypatch.setattr(bootstrap, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("usable keys were already present"))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh/authorized_keys").write_text(
+        "ssh-rsa AAAA old\nssh-ed25519 AAAA interim\nsk-ssh-ed25519@openssh.com AAAA token\n"
+        "ssh-mldsa44-ed25519 AAAA hybrid\n"
+    )
+    assert bootstrap.authorized_keys("operator", None) == [
+        "ssh-ed25519 AAAA interim", "ssh-mldsa44-ed25519 AAAA hybrid",
+    ]
 
 
 def test_source_snapshot_excludes_private_runtime_files(tmp_path):

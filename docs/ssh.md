@@ -5,41 +5,71 @@ The NixOS host enforces:
 - SSH enabled, accessible only on configured management interfaces.
 - A normal administrator account; root SSH login denied.
 - Public-key-only authentication; no passwords or keyboard-interactive fallback.
-- Final `ssh-mldsa44-ed25519` user authentication and host identity signatures.
-- Only the hybrid post-quantum key exchanges in `services/ssh/policy.json`.
+- Only the hybrid post-quantum key exchanges in `services/ssh/policy.json`. There
+  is no classical key-exchange fallback.
+- Only the signature algorithms in that file, for user authentication and host
+  identity alike: final `ssh-mldsa44-ed25519`, and `ssh-ed25519` as an interim.
 - Declared administrator keys, not arbitrary additions to home `authorized_keys`.
 
-OpenSSH **10.6p2 or newer** is required. `ed25519-sk` is hardware-backed Ed25519,
-not a post-quantum signature. OpenSSH 10.4/10.5's experimental
+`ed25519-sk`, RSA and ECDSA keys are not accepted. OpenSSH 10.4/10.5's experimental
 `ssh-mldsa44-ed25519@openssh.com` format is incompatible with the final format and
 must be regenerated, not renamed.
 
+## Why Ed25519 signatures are accepted for now
+
+The OpenSSH that Apple ships with macOS has the hybrid key exchanges but not final
+ML-DSA signatures. A host that accepts only ML-DSA cannot be reached with the stock
+macOS client, and a Mac running Remote Login cannot present an ML-DSA host key.
+
+The two halves of the policy protect different things. Key exchange protects the
+confidentiality of a session that is recorded today and attacked later, so it stays
+post-quantum only. A signature has to resist forgery only at the moment of login,
+so Ed25519 remains sound until a quantum computer can forge one in real time.
+
+This is an interim. When every client and every managed Mac has OpenSSH 10.6p2 or
+newer, remove the `ssh-ed25519` entry from `signatures` in `services/ssh/policy.json`,
+remove Ed25519 keys from the host's private administrator keys, and rebuild.
+
 ## Create your administrator key on your own computer
 
+Either type is accepted. An Ed25519 key works with every client, including the one
+macOS ships:
+
+```sh
+ssh-keygen -t ed25519 -f ~/.ssh/fleet_admin_ed25519
+```
+
+A final hybrid key needs OpenSSH 10.6p2 or newer on every client that will use it.
 From the fleet checkout:
 
 ```sh
 mise install
 mise exec -- ssh -V
-mise exec -- ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/id_mldsa44_ed25519_v106
+mise exec -- ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/fleet_admin
 ```
 
 Use a passphrase and a fresh filename. Never overwrite an existing key during a
-migration. The `.pub` file must start with `ssh-mldsa44-ed25519` without the vendor
-suffix. Only that public file is supplied/pasted into the host bootstrap.
+migration. A hybrid `.pub` file must start with `ssh-mldsa44-ed25519` without the
+vendor suffix. Only the public file is supplied/pasted into the host bootstrap.
 Private keys stay on your computer and are never copied to the host or Git.
 
 The bootstrap validates the public-key type and encoding before activating the
 new SSH configuration. On reruns, existing private settings must also satisfy
-the policy; stale classical/experimental enrollment fails before activation.
-Update those private settings from the console deliberately—no automatic
-downgrade or deletion of existing key files.
+the policy; enrollment outside it fails before activation.
+
+To enroll another key on an adopted host, add its public key to `fleet.adminKeys`
+in the host's private `host-settings.json`, then rerun the bootstrap. Keep the
+existing key enrolled and a session open until a login with the new key succeeds.
+Update those private settings deliberately; there is no automatic downgrade or
+deletion of existing key files.
 
 ## Client and host compatibility
 
-`mise exec -- fleet ...` uses the project's managed OpenSSH client. `FLEET_SSH`
-may select another executable, but fleet verifies final hybrid-signature support
-and forces the policy's algorithms with no classical fallback.
+`fleet` runs the first `ssh` on `PATH`, which inside this checkout is the project's
+mise-managed client. `FLEET_SSH` may select another executable. Fleet narrows the
+policy to the algorithms that client implements and forces them: a current client
+prefers ML-DSA signatures, the macOS client uses Ed25519, and a client without a
+hybrid key exchange is refused. No classical key exchange is ever offered.
 
 Fleet status is noninteractive. Load a passphrase-protected administrator key
 into a compatible agent before querying remote hosts:
@@ -54,19 +84,41 @@ Use the actual enrolled private-key filename. When `SSH_AUTH_SOCK` is set,
 Fleet explicitly uses that agent, overriding an `IdentityAgent` directive that
 might otherwise redirect SSH to an unrelated password-manager agent.
 
-The CLI requires an already verified `known_hosts` entry. Verify host fingerprints
-out of band, from the host console, before trusting them. Do not disable host-key
-checking or blindly trust `ssh-keyscan` output. A host-key migration is an identity
-change and must be verified just like first contact.
+Plain `ssh` does not get these options from fleet. Give the host its own entry in
+your SSH configuration: its `IdentityFile`, `IdentitiesOnly yes`, the policy's
+`KexAlgorithms`, and `StrictHostKeyChecking yes`. Do not name `ssh-mldsa44-ed25519`
+in a configuration file that an older client also reads. A client that does not know
+the algorithm rejects the whole file, for every host.
 
-The NixOS configuration generates a hybrid host key at runtime; it never copies
-your client private key to the server. Guest administration uses `incus exec`
-instead of SSH.
+## Host identity
+
+The host has one host key per signature algorithm in the policy, generated on the
+host at runtime. A client records the one it negotiates: ML-DSA where it can,
+Ed25519 otherwise. Read every fingerprint on the host console and compare each
+before trusting it:
+
+```sh
+for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -l -f "$key"; done
+```
+
+An `ssh_host_ed25519_key` left by the original installation is reused, not
+regenerated.
+
+The CLI requires an already verified `known_hosts` entry for the algorithm it
+negotiates. Do not disable host-key checking or blindly trust `ssh-keyscan` output.
+A new or changed host key is an identity change and must be verified just like
+first contact.
+
+Fleet never copies your client private key to the server. Guest administration
+uses `incus exec` instead of SSH.
+
+## macOS hosts
 
 macOS Remote Login is not configured by fleet. Local Lima management needs no
-host SSH, but remote Mac management requires a separately configured compatible
-server. Unsupported clients/servers are a visible compatibility failure, not an
-exception that silently weakens this policy.
+host SSH. Managing a remote Mac requires Remote Login with its Ed25519 host key
+verified out of band, the administrator's Ed25519 public key authorized for that
+account, and a hybrid key exchange from the policy. A server without one is a
+visible compatibility failure, not an exception that silently weakens this policy.
 
 [OpenSSH 10.6 release notes](https://www.openssh.com/txt/release-10.6) describe the
 final algorithm and experimental-key migration.

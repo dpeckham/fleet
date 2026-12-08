@@ -16,30 +16,46 @@ def ssh_policy():
     return json.loads((root_dir() / "services/ssh/policy.json").read_text())
 
 
-@lru_cache
-def require_pq_ssh(binary):
+def client_supports(binary, query):
     try:
-        result = subprocess.run([binary, "-Q", "key"], capture_output=True, text=True, check=True, timeout=10)
+        result = subprocess.run([binary, "-Q", query], capture_output=True, text=True, check=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         raise FleetError("cannot inspect the SSH client; run mise install") from error
-    if ssh_policy()["publicKeyAlgorithm"] not in result.stdout.splitlines():
-        raise FleetError("SSH client lacks final post-quantum signatures; use mise's OpenSSH 10.6p2+")
-    return binary
+    return set(result.stdout.split())
+
+
+@lru_cache
+def client_algorithms(binary):
+    """Narrow the policy to what this client implements: (signatures, key exchanges).
+
+    OpenSSH refuses an option that names an algorithm it does not know, so each
+    value is the policy's list, in policy order, without the client's gaps.
+    Apple's client has the hybrid key exchanges but not final ML-DSA signatures.
+    """
+    policy = ssh_policy()
+    keys, exchanges = client_supports(binary, "key"), client_supports(binary, "kex")
+    signatures = [entry["algorithm"] for entry in policy["signatures"] if entry["algorithm"] in keys]
+    kex = [name for name in policy["kexAlgorithms"] if name in exchanges]
+    if not kex:
+        raise FleetError("SSH client lacks hybrid post-quantum key exchange; use mise's OpenSSH")
+    if not signatures:
+        raise FleetError("SSH client lacks every signature algorithm in the SSH policy; use mise's OpenSSH")
+    return ",".join(signatures), ",".join(kex)
 
 
 def host_argv(host, command, *, interactive=False):
     if host.local:
         return command
-    policy = ssh_policy()
-    binary = require_pq_ssh(os.environ.get("FLEET_SSH", "ssh"))
+    binary = os.environ.get("FLEET_SSH", "ssh")
+    signatures, kex = client_algorithms(binary)
     argv = [binary, "-a", "-o", "ForwardAgent=no", "-p", str(host.port),
             "-o", "PreferredAuthentications=publickey",
             "-o", "ControlMaster=no", "-o", "ControlPath=none",
             "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
             "-o", "StrictHostKeyChecking=yes",
-            "-o", f"HostKeyAlgorithms={policy['publicKeyAlgorithm']}",
-            "-o", f"PubkeyAcceptedAlgorithms={policy['publicKeyAlgorithm']}",
-            "-o", f"KexAlgorithms={','.join(policy['kexAlgorithms'])}"]
+            "-o", f"HostKeyAlgorithms={signatures}",
+            "-o", f"PubkeyAcceptedAlgorithms={signatures}",
+            "-o", f"KexAlgorithms={kex}"]
     # Use the operator's selected agent, not a wildcard IdentityAgent setting
     # that may redirect SSH to an older or unrelated password-manager agent.
     if os.environ.get("SSH_AUTH_SOCK"):

@@ -53,9 +53,10 @@ supervisor's Docker socket is never exposed to a running application service.
 - Incus is root-equivalent infrastructure authority. No application guest gets
   its socket, client keys or host filesystem mounts.
 - Guest administration uses `incus exec`; guest SSH is disabled.
-- Host SSH accepts only the declared non-root administrator, final hybrid
-  ML-DSA/Ed25519 authentication and host signatures, and hybrid post-quantum key
-  exchange. Password authentication and classical fallback are disabled.
+- Host SSH accepts only the declared non-root administrator and hybrid
+  post-quantum key exchange. Authentication and host signatures are final hybrid
+  ML-DSA/Ed25519 or, as an interim for Apple's OpenSSH, Ed25519. Password
+  authentication and classical key exchange are disabled.
 - Rakazo binds HTTP/API to guest loopback. Tailscale Serve is private HTTPS,
   not Funnel. Tailnet grants must restrict who can reach the host and app.
 - The bridge is NATed, not a LAN bridge. Host SSH is allowed only on explicitly

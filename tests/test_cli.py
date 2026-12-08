@@ -157,31 +157,70 @@ def test_probe_preserves_ssh_or_sudo_diagnostic(monkeypatch):
         runner.probe(Host("local", "lima"), ["false"])
 
 
+HYBRID_KEX = ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"]
+CLASSICAL_KEX = ["curve25519-sha256", "ecdh-sha2-nistp256"]
+
+
 def test_ssh_disallows_fallback_and_agent_forwarding(monkeypatch):
-    monkeypatch.setattr(runner, "require_pq_ssh", lambda value: value)
+    monkeypatch.setattr(runner, "client_algorithms", lambda binary: (
+        "ssh-mldsa44-ed25519,ssh-ed25519", "mlkem768x25519-sha256",
+    ))
     argv = runner.host_argv(Host("mac", "lima", "host.example", "operator"), ["echo", "a; b"])
     assert "ForwardAgent=no" in argv and "-a" in argv
     assert "StrictHostKeyChecking=yes" in argv
     assert "PreferredAuthentications=publickey" in argv
     assert "ControlPath=none" in argv
-    assert "HostKeyAlgorithms=ssh-mldsa44-ed25519" in argv
-    assert "PubkeyAcceptedAlgorithms=ssh-mldsa44-ed25519" in argv
+    assert "HostKeyAlgorithms=ssh-mldsa44-ed25519,ssh-ed25519" in argv
+    assert "PubkeyAcceptedAlgorithms=ssh-mldsa44-ed25519,ssh-ed25519" in argv
+    assert "KexAlgorithms=mlkem768x25519-sha256" in argv
     assert argv[-1] == "echo 'a; b'"
 
 
-def test_old_ssh_client_is_rejected(monkeypatch):
-    runner.require_pq_ssh.cache_clear()
-    monkeypatch.setattr(runner.subprocess, "run", lambda *a, **k: SimpleNamespace(
-        stdout="ssh-ed25519\nssh-mldsa44-ed25519@openssh.com\n"
-    ))
-    with pytest.raises(FleetError, match="lacks final"):
-        runner.require_pq_ssh("synthetic-ssh")
-    runner.require_pq_ssh.cache_clear()
+@pytest.fixture
+def ssh_client(monkeypatch):
+    """A synthetic client that answers `ssh -Q key` and `ssh -Q kex`."""
+    def install(*, key, kex):
+        answers = {"key": key, "kex": kex}
+        monkeypatch.setattr(runner.subprocess, "run", lambda argv, **options: SimpleNamespace(
+            stdout="".join(f"{name}\n" for name in answers[argv[2]]),
+        ))
+        return "synthetic-ssh"
+
+    runner.client_algorithms.cache_clear()
+    yield install
+    runner.client_algorithms.cache_clear()
+
+
+def test_current_client_prefers_post_quantum_signatures(ssh_client):
+    binary = ssh_client(key=["ssh-ed25519", "ssh-rsa", "ssh-mldsa44-ed25519"], kex=CLASSICAL_KEX + HYBRID_KEX)
+    assert runner.client_algorithms(binary) == ("ssh-mldsa44-ed25519,ssh-ed25519", ",".join(HYBRID_KEX))
+
+
+def test_apple_client_uses_ed25519_signatures_over_hybrid_key_exchange(ssh_client):
+    binary = ssh_client(key=["ssh-ed25519", "ssh-mldsa44-ed25519@openssh.com"], kex=CLASSICAL_KEX + HYBRID_KEX)
+    assert runner.client_algorithms(binary) == ("ssh-ed25519", ",".join(HYBRID_KEX))
+
+
+def test_client_is_never_offered_an_algorithm_it_does_not_know(ssh_client):
+    binary = ssh_client(key=["ssh-ed25519"], kex=CLASSICAL_KEX + ["sntrup761x25519-sha512@openssh.com"])
+    assert runner.client_algorithms(binary) == ("ssh-ed25519", "sntrup761x25519-sha512@openssh.com")
+
+
+def test_client_without_hybrid_key_exchange_is_rejected(ssh_client):
+    binary = ssh_client(key=["ssh-ed25519", "ssh-mldsa44-ed25519"], kex=CLASSICAL_KEX)
+    with pytest.raises(FleetError, match="lacks hybrid post-quantum key exchange"):
+        runner.client_algorithms(binary)
+
+
+def test_client_without_a_policy_signature_is_rejected(ssh_client):
+    binary = ssh_client(key=["ssh-rsa", "sk-ssh-ed25519@openssh.com"], kex=HYBRID_KEX)
+    with pytest.raises(FleetError, match="lacks every signature algorithm"):
+        runner.client_algorithms(binary)
 
 
 @pytest.mark.parametrize("socket", ["", "/synthetic/managed-agent.sock"])
 def test_ssh_uses_explicitly_selected_agent(monkeypatch, socket):
-    monkeypatch.setattr(runner, "require_pq_ssh", lambda value: value)
+    monkeypatch.setattr(runner, "client_algorithms", lambda binary: ("ssh-ed25519", "mlkem768x25519-sha256"))
     monkeypatch.setenv("SSH_AUTH_SOCK", socket)
     argv = runner.host_argv(Host("remote", "incus", "host.example", "operator"), ["true"])
     assert ("IdentityAgent=SSH_AUTH_SOCK" in argv) == bool(socket)

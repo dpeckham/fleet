@@ -42,8 +42,9 @@ fleet host add mac --backend lima --ssh operator@host.example
 ```
 
 Registration does not alter SSH or enroll the host in Tailscale. Apple-supplied
-SSH may be too old for the required final hybrid signatures; remote management
-fails closed instead of falling back to classical authentication.
+SSH lacks final hybrid signatures, so a remote Mac is reached with Ed25519
+signatures over hybrid post-quantum key exchange. A server without such a key
+exchange fails closed instead of falling back to a classical one.
 
 Old `[repo.*]` inventory and agent-pool commands are intentionally unsupported.
 Keep a private backup and replace that configuration with `[host.*]` and `[vm.*]`

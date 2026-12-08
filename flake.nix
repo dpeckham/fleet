@@ -9,9 +9,10 @@
       pkgs = import nixpkgs { inherit system; };
       guest = nixpkgs.lib.nixosSystem {
         inherit system;
-        modules = [ ./nix/guests/rakazo.nix ];
+        modules = [ ./nix/guests/orca.nix ];
       };
-      image = pkgs.linkFarm "rakazo-incus-image" [
+      orcaServer = pkgs.callPackage ./nix/packages/orca-server.nix { };
+      image = pkgs.linkFarm "orca-incus-image" [
         {
           name = "metadata.tar.xz";
           path = "${guest.config.system.build.metadata}/${guest.config.image.filePath}";
@@ -23,7 +24,7 @@
       ];
       mkHost = privateDir: nixpkgs.lib.nixosSystem {
         inherit system;
-        specialArgs = { rakazoSystem = guest.config.system.build.toplevel; };
+        specialArgs = { guestSystem = guest.config.system.build.toplevel; };
         modules = [
           ./nix/host.nix
           (privateDir + "/hardware-configuration.nix")
@@ -53,11 +54,12 @@
             "Set FLEET_PRIVATE_DIR to an absolute private directory and use --impure.";
           mkHost privateDir;
         check-host = mkHost (toString ./nix/fixtures);
-        rakazo = guest;
+        orca = guest;
       };
 
       packages.${system} = {
-        rakazo-image = image;
+        orca-image = image;
+        orca-server = orcaServer;
         inherit bootstrap;
       };
       apps.${system}.bootstrap = {
@@ -81,12 +83,14 @@
           ${bootstrap}/bin/fleet-bootstrap --dry-run > "$out"
           grep -q 'not a live installer' "$out"
         '';
-        rakazo-helper-runtime =
+        # Builds the pinned release and starts its bundled runtime from the store.
+        orca-server = orcaServer;
+        orca-helper-runtime =
           let helper = builtins.head (builtins.filter
-            (package: (package.name or "") == "fleet-rakazo")
+            (package: (package.name or "") == "fleet-orca")
             guest.config.environment.systemPackages);
-          in pkgs.runCommand "fleet-rakazo-helper-runtime-check" { } ''
-            if PATH=/nonexistent ${helper}/bin/fleet-rakazo invalid > "$out" 2>&1; then
+          in pkgs.runCommand "fleet-orca-helper-runtime-check" { } ''
+            if PATH=/nonexistent ${helper}/bin/fleet-orca invalid > "$out" 2>&1; then
               echo "Invalid helper command unexpectedly succeeded." >&2
               exit 1
             fi
@@ -94,7 +98,7 @@
               cat "$out" >&2
               exit 1
             fi
-            grep -Eq 'Run as root|Usage: fleet-rakazo' "$out"
+            grep -Eq 'Run as root|Usage: fleet-orca' "$out"
           '';
       };
     };

@@ -51,4 +51,4 @@ Keep a private backup and replace that configuration with `[host.*]` and `[vm.*]
 definitions from `fleet.toml.example`. Existing VM disks are not migrated,
 reset, or deleted by this cleanup.
 
-Rakazo application deployment on macOS is not implemented yet.
+Orca deployment on macOS is not implemented yet.

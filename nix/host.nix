@@ -1,4 +1,4 @@
-{ config, lib, pkgs, rakazoSystem, ... }:
+{ config, lib, pkgs, guestSystem, ... }:
 let
   cfg = config.fleet;
   sshPolicy = builtins.fromJSON (builtins.readFile ../services/ssh/policy.json);
@@ -6,28 +6,31 @@ let
   # sshd takes these as one comma-separated value, most preferred first.
   signatureList = lib.concatStringsSep "," signatureAlgorithms;
   update = pkgs.writeShellApplication {
-    name = "fleet-rakazo-update";
+    name = "fleet-orca-update";
     runtimeInputs = [ pkgs.coreutils config.virtualisation.incus.clientPackage pkgs.nix pkgs.util-linux ];
     text = ''
       [ "$(id -u)" = 0 ] || { echo "Run as root." >&2; exit 1; }
       [ "''${1:-}" = --apply ] || {
-        echo "Back up Rakazo first. Use --apply to switch the existing guest OS and application." >&2
+        echo "Back up the Orca guest first. Use --apply to switch the existing guest OS and Orca server." >&2
         exit 1
       }
-      exec 9>/run/lock/fleet-rakazo.lock
+      exec 9>/run/lock/fleet-orca.lock
       flock -n 9
       export INCUS_PROJECT=fleet-services
-      [ "$(incus config get rakazo user.fleet.owner)" = fleet ] || {
+      [ "$(incus config get orca user.fleet.owner)" = fleet ] || {
         echo "Refusing to update an unmanaged instance." >&2; exit 1;
       }
       # Transfer the closure without enabling guest SSH or granting it host access.
-      closure=$(nix-store --query --requisites ${rakazoSystem})
+      closure=$(nix-store --query --requisites ${guestSystem})
       readarray -t paths <<< "$closure"
       nix-store --export "''${paths[@]}" |
-        incus exec rakazo -- nix-store --import >/dev/null
-      incus exec rakazo -- nix-env --profile /nix/var/nix/profiles/system --set ${rakazoSystem}
-      incus exec rakazo -- ${rakazoSystem}/bin/switch-to-configuration switch
-      incus exec rakazo -- systemctl is-active rakazo.service
+        incus exec orca -- nix-store --import >/dev/null
+      incus exec orca -- nix-env --profile /nix/var/nix/profiles/system --set ${guestSystem}
+      incus exec orca -- ${guestSystem}/bin/switch-to-configuration switch
+      # NixOS does not restart services in a user's session. Open terminals stay
+      # with Orca's terminal daemon and survive this.
+      incus exec orca -- fleet-orca restart
+      incus exec orca -- fleet-orca check
     '';
   };
 in {

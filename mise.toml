@@ -31,7 +31,3 @@ tofu -chdir=infra/incus fmt -check
 tofu -chdir=infra/incus validate
 tofu -chdir=infra/incus test
 """
-
-[tasks."infra:compose"]
-description = "Validate pinned Rakazo Compose on a Nix-capable machine; no Docker daemon needed"
-run = "nix shell --inputs-from path:. nixpkgs#python3 nixpkgs#docker-compose --command python scripts/check-rakazo-compose.py"

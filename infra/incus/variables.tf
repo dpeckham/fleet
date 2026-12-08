@@ -1,5 +1,5 @@
 variable "image_directory" {
-  description = "Absolute result path from nix build .#rakazo-image, on this host."
+  description = "Absolute result path from nix build .#orca-image, on this host."
   type        = string
   validation {
     condition     = startswith(var.image_directory, "/")
@@ -20,24 +20,24 @@ variable "bridge_address" {
   }
 }
 
-variable "rakazo_cpus" {
+variable "orca_cpus" {
   type        = number
   description = "vCPU limit, not a claim about the host's physical CPU topology."
-  default     = 4
+  default     = 2
   validation {
-    condition     = var.rakazo_cpus >= 1 && floor(var.rakazo_cpus) == var.rakazo_cpus
-    error_message = "rakazo_cpus must be a positive integer."
+    condition     = var.orca_cpus >= 1 && floor(var.orca_cpus) == var.orca_cpus
+    error_message = "orca_cpus must be a positive integer."
   }
 }
 
-variable "rakazo_memory" {
+variable "orca_memory" {
   type        = string
-  description = "Initial VM ceiling; leave capacity for the host and a separate coding VM."
-  default     = "12GiB"
+  description = "VM memory ceiling. Agents and their builds, not the Orca server, set the need."
+  default     = "2GiB"
 }
 
-variable "rakazo_disk" {
+variable "orca_disk" {
   type        = string
-  description = "Sparse root disk capacity; verify actual host free space before applying."
-  default     = "100GiB"
+  description = "Sparse root disk capacity. It can be grown later, not shrunk."
+  default     = "20GiB"
 }

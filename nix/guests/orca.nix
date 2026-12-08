@@ -1,0 +1,99 @@
+{ config, lib, pkgs, modulesPath, ... }:
+let
+  orca = pkgs.callPackage ../packages/orca-server.nix { };
+  port = 6768;
+  # Per-terminal ceiling, sized for the default 2 GiB guest: one runaway build
+  # is killed before it takes the server and the OS with it. Raise it together
+  # with the private orca_memory setting.
+  terminalMemory = "1G";
+  # Orca and its CLI live in the orca user's systemd session; guest
+  # administration arrives as root through incus exec, with a bare environment.
+  manage = pkgs.writeShellApplication {
+    name = "fleet-orca";
+    runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.systemd pkgs.bashInteractive ];
+    text = ''
+      [ "$(id -u)" = 0 ] || { echo "Run as root." >&2; exit 1; }
+      cd ${config.users.users.orca.home}
+      session=(runuser -u orca -- env "XDG_RUNTIME_DIR=/run/user/${toString config.users.users.orca.uid}")
+      listening() { (exec 3<>/dev/tcp/127.0.0.1/${toString port}) 2>/dev/null; }
+      case "''${1:-}" in
+        check)
+          # The session starts after the guest agent answers; allow it a minute.
+          for _ in $(seq 60); do
+            if "''${session[@]}" systemctl --user is-active --quiet orca-serve.service 2>/dev/null && listening; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The Orca server is not accepting connections." >&2
+          exit 1
+          ;;
+        restart)
+          "''${session[@]}" systemctl --user daemon-reload
+          "''${session[@]}" systemctl --user restart orca-serve.service
+          ;;
+        # Login shells, so both see the PATH and loader settings the server has.
+        cli) shift; exec "''${session[@]}" bash -lc "exec orca-ide \"\$@\"" orca-ide "$@" ;;
+        shell) exec "''${session[@]}" bash -l ;;
+        *) echo "Usage: fleet-orca {check|restart|shell|cli <orca-ide arguments>}" >&2; exit 1 ;;
+      esac
+    '';
+  };
+in {
+  imports = [ (modulesPath + "/virtualisation/incus-virtual-machine.nix") ];
+  system.stateVersion = "26.05";
+  networking.hostName = "orca";
+  networking.useDHCP = true;
+  networking.firewall.enable = true;
+  # Orca listens on every interface; only the tailnet may reach it.
+  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ port ];
+  # Administration goes through incus exec; no SSH endpoint in this guest.
+  services.openssh.enable = lib.mkForce false;
+  users.users.root.initialHashedPassword = lib.mkForce "!";
+  services.getty.helpLine = lib.mkForce "";
+  system.installer.channel.enable = false;
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  services.tailscale.enable = true;
+  services.tailscale.openFirewall = true;
+
+  # Orca runs terminals and coding agents with this user's permissions and does
+  # not sandbox them. The user has no route to root: no sudo, no wheel.
+  users.users.orca = {
+    isNormalUser = true;
+    uid = 1000;
+    # Start the user's systemd session, and with it the server, at boot.
+    linger = true;
+  };
+  security.sudo.enable = false;
+  # Orca's bundled Node and helpers run unmodified (see the package), and so do
+  # the tools agents download: both need the conventional Linux loader.
+  programs.nix-ld.enable = true;
+  environment.localBinInPath = true;
+  zramSwap.enable = true;
+  environment.systemPackages = [ orca manage pkgs.git ];
+
+  # Orca's own `serve service install` unit, declared instead of generated.
+  systemd.user.services.orca-serve = {
+    description = "Orca server (orca serve --supervise)";
+    wantedBy = [ "default.target" ];
+    unitConfig = {
+      ConditionUser = "orca";
+      StartLimitIntervalSec = 900;
+      StartLimitBurst = 5;
+    };
+    environment = {
+      ORCA_TELEMETRY_DISABLED = "1";
+      ORCA_TERMINAL_MEMORY_MAX = terminalMemory;
+    };
+    serviceConfig = {
+      # A login shell, so terminals and agents see the same PATH the user does.
+      ExecStart = "${pkgs.runtimeShell} -lc 'exec ${orca}/bin/orca-ide serve --supervise --no-pairing --port ${toString port} --refuse-public'";
+      Restart = "on-failure";
+      RestartSec = 10;
+      TimeoutStopSec = 90;
+      # Terminals belong to Orca's terminal daemon and outlive a server restart.
+      KillMode = "process";
+      TasksMax = "infinity";
+    };
+  };
+}

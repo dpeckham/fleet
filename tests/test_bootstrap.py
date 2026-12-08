@@ -55,6 +55,15 @@ def test_bridge_selection_avoids_current_networks():
         bootstrap.select_bridge([{"dst": "10.0.0.0/8"}])
 
 
+def test_private_files_are_created_once_and_never_replaced(tmp_path):
+    path = tmp_path / "host-settings.json"
+    bootstrap.create_once(path, "first\n")
+    assert path.stat().st_mode & 0o777 == 0o600
+    bootstrap.create_once(path, "second\n")
+    assert path.read_text() == "first\n"
+    assert [item.name for item in tmp_path.iterdir()] == ["host-settings.json"]
+
+
 def test_private_directory_rejects_symlink(tmp_path):
     target = tmp_path / "target"
     target.mkdir()
@@ -150,20 +159,21 @@ def orchestration(tmp_path, monkeypatch):
     private.mkdir(mode=0o700)
     (private / "infra.tfvars.json").write_text("{}")
     calls = []
-    scenario = {"plan_code": 2, "guest_current": "/nix/store/desired", "decline": None}
+    scenario = {
+        "plan_code": 2, "guest_current": "/nix/store/desired", "decline": None,
+        "identity": {"DNSName": "orca.example.ts.net.", "TailscaleIPs": ["100.64.0.7"]},
+    }
 
     def fake_run(command, **kwargs):
         command = [str(item) for item in command]
         calls.append(command)
         stdout, returncode = "", 0
         if command[-3:] == ["tailscale", "status", "--json"]:
-            stdout = json.dumps({"BackendState": "Running", "Self": {"DNSName": "rakazo.example.ts.net."}})
+            stdout = json.dumps({"BackendState": "Running", "Self": scenario["identity"]})
         elif command[:3] == ["nix", "eval", "--raw"]:
             stdout = "/nix/store/desired"
         elif "readlink" in command:
             stdout = scenario["guest_current"]
-        elif "cat" in command:
-            stdout = "WEB_ORIGIN=http://127.0.0.1:5173\n"
         elif "plan" in command:
             returncode = scenario["plan_code"]
         return SimpleNamespace(stdout=stdout, returncode=returncode)
@@ -175,16 +185,37 @@ def orchestration(tmp_path, monkeypatch):
     return source, state, private, calls, scenario
 
 
-def test_orchestrates_provisioning_without_mutating_source(orchestration):
+def checked_guest(calls):
+    return any(call[-2:] == ["fleet-orca", "check"] for call in calls)
+
+
+def test_orchestrates_provisioning_without_mutating_source(orchestration, capsys):
     source, state, private, calls, _ = orchestration
     before = sorted(str(path.relative_to(source)) for path in source.rglob("*"))
     bootstrap.converge(source, state, private)
     assert any("apply" in call for call in calls)
-    assert any("fleet-rakazo-configure" in call for call in calls)
-    assert any("check" in call and "fleet-rakazo" in call for call in calls)
+    assert checked_guest(calls)
     assert (state / "tofu/work" / source.name / "main.tf").exists()
     assert before == sorted(str(path.relative_to(source)) for path in source.rglob("*"))
-    assert not any("fleet-rakazo-update" in item for call in calls for item in call)
+    assert not any("fleet-orca-update" in item for call in calls for item in call)
+    # Bootstrap explains pairing; it never mints or prints the credential itself.
+    assert "fleet-orca cli pair --address orca.example.ts.net" in capsys.readouterr().out
+    assert not any("pair" in call for call in calls)
+
+
+def test_pairing_address_falls_back_to_the_tailnet_ip(orchestration, capsys):
+    source, state, private, _, scenario = orchestration
+    scenario["identity"] = {"DNSName": "", "TailscaleIPs": ["100.64.0.7"]}
+    bootstrap.converge(source, state, private)
+    assert "pair --address 100.64.0.7" in capsys.readouterr().out
+
+
+def test_guest_without_a_tailnet_address_is_not_reported_ready(orchestration):
+    source, state, private, calls, scenario = orchestration
+    scenario["identity"] = {}
+    with pytest.raises(ValueError, match="no Tailscale address"):
+        bootstrap.converge(source, state, private)
+    assert not checked_guest(calls)
 
 
 def test_declined_host_activation_never_provisions(orchestration):
@@ -201,7 +232,7 @@ def test_declined_plan_never_applies_or_configures_guest(orchestration):
     with pytest.raises(ValueError, match="apply declined"):
         bootstrap.converge(source, state, private)
     assert not any("apply" in call for call in calls)
-    assert not any("fleet-rakazo-configure" in call for call in calls)
+    assert not checked_guest(calls)
 
 
 def test_no_change_plan_does_not_apply(orchestration):
@@ -216,4 +247,4 @@ def test_existing_guest_update_requires_approval(orchestration):
     scenario.update(guest_current="/nix/store/older", decline="Update")
     with pytest.raises(ValueError, match="Guest update declined"):
         bootstrap.converge(source, state, private)
-    assert not any("fleet-rakazo-update" in item for call in calls for item in call)
+    assert not any("fleet-orca-update" in item for call in calls for item in call)

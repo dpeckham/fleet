@@ -5,9 +5,10 @@ configuration are private and must never be checked into Git.
 
 ## Declarative Linux hosts
 
-The new Linux path uses **NixOS + Incus + OpenTofu**, with Rakazo in an isolated
-NixOS VM. NixOS owns OS configuration; OpenTofu owns Incus resource lifecycle.
-Rakazo starts without bot computers or host-management access.
+The Linux path uses **NixOS + Incus + OpenTofu**, with an [Orca](https://orca.dev)
+server in an isolated NixOS VM. NixOS owns OS configuration; OpenTofu owns Incus
+resource lifecycle. Orca's terminals and coding agents run inside that VM, with no
+host-management access.
 
 - [Architecture and cross-platform ownership](docs/architecture.md)
 - [macOS / Lima](docs/macos.md)
@@ -39,8 +40,8 @@ Do not use `path:.` if the checkout contains ignored private files: path flakes
 can copy ignored files into the local Nix store.
 
 Bootstrap handles hardware discovery, private machine configuration, host
-activation, Rakazo image build, OpenTofu provisioning, private HTTPS and readiness
-checks. It reuses your installed admin account and SSH authorized keys when
+activation, Orca image build, OpenTofu provisioning, Tailscale enrollment and a
+server check. It reuses your installed admin account and SSH authorized keys when
 possible; otherwise it asks for the username and a pasted public key or key file.
 The key must be `ssh-ed25519`, or final `ssh-mldsa44-ed25519` generated with
 OpenSSH 10.6p2+. `ed25519-sk`, RSA and ECDSA keys are not accepted; experimental
@@ -55,7 +56,8 @@ No OS installation, disk partitioning or formatting occurs.
 Hardware/configuration, secrets and state remain under private `/var/lib/fleet`;
 they are never written into the public repository. Reruns preserve existing
 configuration and secrets, reconcile infrastructure, and request separate approval
-before updating an existing guest. Bot computers remain disabled.
+before updating an existing guest. Bootstrap ends by printing the command that
+issues a pairing link for the Orca desktop app; it never issues one itself.
 
 Preview the workflow without inspecting or changing a machine:
 
@@ -89,7 +91,7 @@ fleet vm stop service
 Host registration changes only inventory. Lima VMs have no host mounts, forwarded
 SSH agent, repository checkout, or implicit agent installation. Remote access
 requires preconfigured, verified SSH; fleet does not weaken host-key checking.
-Rakazo deployment on macOS is not implemented yet.
+Orca deployment on macOS is not implemented yet.
 
 ## Tests
 
@@ -99,5 +101,4 @@ mise run infra:validate
 mise run lima:validate
 ```
 
-On a Nix-capable machine, `mise run infra:compose` checks the pinned application
-deployment. Validation does not apply plans or change real hosts.
+Validation does not apply plans or change real hosts.

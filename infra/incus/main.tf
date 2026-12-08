@@ -26,9 +26,9 @@ resource "incus_project" "services" {
   }
 }
 
-resource "incus_profile" "rakazo" {
+resource "incus_profile" "orca" {
   project = incus_project.services.name
-  name    = "rakazo"
+  name    = "orca"
   device {
     name = "eth0"
     type = "nic"
@@ -45,12 +45,12 @@ resource "incus_profile" "rakazo" {
     properties = {
       path = "/"
       pool = incus_storage_pool.services.name
-      size = var.rakazo_disk
+      size = var.orca_disk
     }
   }
 }
 
-resource "incus_image" "rakazo" {
+resource "incus_image" "orca" {
   project = incus_project.services.name
   source_file = {
     metadata_path = "${var.image_directory}/metadata.tar.xz"
@@ -58,18 +58,18 @@ resource "incus_image" "rakazo" {
   }
 }
 
-resource "incus_instance" "rakazo" {
+resource "incus_instance" "orca" {
   project  = incus_project.services.name
-  name     = "rakazo"
+  name     = "orca"
   type     = "virtual-machine"
-  image    = incus_image.rakazo.fingerprint
-  profiles = [incus_profile.rakazo.name]
+  image    = incus_image.orca.fingerprint
+  profiles = [incus_profile.orca.name]
   running  = true
   config = {
     "user.fleet.owner" = "fleet"
     "boot.autostart"   = "true"
-    "limits.cpu"       = tostring(var.rakazo_cpus)
-    "limits.memory"    = var.rakazo_memory
+    "limits.cpu"       = tostring(var.orca_cpus)
+    "limits.memory"    = var.orca_memory
     # NixOS's generated image is not signed for Secure Boot.
     "security.secureboot" = "false"
   }
@@ -79,7 +79,7 @@ resource "incus_instance" "rakazo" {
   lifecycle {
     prevent_destroy = true
     # New images are for future creates. Update an existing guest in-place with
-    # fleet-rakazo-update; never replace its application data to deploy a new image.
+    # fleet-orca-update; never replace its repositories and sessions to deploy a new image.
     ignore_changes = [image]
   }
 }

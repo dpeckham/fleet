@@ -10,7 +10,7 @@ repositories.
 | --- | --- | --- |
 | Host OS | NixOS configuration | Existing macOS; not replaced by NixOS |
 | Guest lifecycle | Incus + OpenTofu | Lima VM definitions + operator CLI |
-| Application configuration | NixOS guest + pinned Compose | Not yet implemented |
+| Application configuration | NixOS guest + pinned Orca release | Not yet implemented |
 | Bot behavior | `dave-bots` | `dave-bots` |
 
 The CLI owns private inventory, read-only instance status, and Lima VM lifecycle.
@@ -24,10 +24,10 @@ Linux hardware
 └── NixOS host
     ├── Incus daemon (local Unix socket; no network management API)
     ├── OpenTofu-owned pool, private bridge, project and profile
-    └── Rakazo NixOS VM
-        ├── Docker Compose: web, API, worker, migrations and PostgreSQL
-        ├── HTTPS access through the guest's own Tailscale identity
-        └── No bot computers or host-management credentials
+    └── Orca NixOS VM
+        ├── Orca server in the unprivileged orca user's systemd session
+        ├── Reachable only through the guest's own Tailscale identity
+        └── No sudo, SSH server or host-management credentials
 ```
 
 Install NixOS from its ISO first, then run the flake's `bootstrap` app on the host.
@@ -36,16 +36,21 @@ the guest image, and orchestrates OpenTofu and access setup. Host activation,
 infrastructure apply and in-place guest upgrades each require approval.
 NixOS does not preseed the same Incus resources OpenTofu owns.
 
-Start with a 4-vCPU, 12-GiB, 100-GiB sparse VM. These are adjustable workload
-defaults, not checked-in hardware inventory. Leave capacity for the host, page
-cache and a later isolated coding VM. Disk capacity and actual CPU topology must
-be discovered privately, not guessed from the machine's product name.
+The VM starts deliberately small: 2 vCPUs, 2 GiB and a 20-GiB sparse disk. That
+fits the Orca server and light agent work; agents and their builds, not the server,
+set the real need. These are adjustable workload defaults in the private tfvars,
+not checked-in hardware inventory. The guest adds compressed swap and caps each
+Orca terminal's memory so one runaway build does not take the VM down; raise that
+cap (`terminalMemory` in `nix/guests/orca.nix`) together with the VM's memory.
 
 The NixOS guest keeps OS provisioning declarative and avoids apt/cloud-init drift.
-It reuses Rakazo's upstream Compose file, pinned by commit and content hash, with a
-small overlay pinning application images by digest. It disables computer services,
-open registration, stdio MCP, and computer-provider settings. The disabled
-supervisor's Docker socket is never exposed to a running application service.
+The Orca server is the upstream release tarball, pinned by version and content hash
+in `services/orca/upstream.json`. Orca fingerprints its own files and refuses to
+start if they differ from the release, so the package ships them unmodified and the
+guest enables `nix-ld` to give its bundled Node the conventional Linux loader. The
+same loader lets tools that agents download run. The service is Orca's own
+per-user unit (`orca serve --supervise`), declared in Nix instead of generated,
+with telemetry disabled.
 
 ## Trust boundaries
 
@@ -57,16 +62,21 @@ supervisor's Docker socket is never exposed to a running application service.
   post-quantum key exchange. Authentication and host signatures are final hybrid
   ML-DSA/Ed25519 or, as an interim for Apple's OpenSSH, Ed25519. Password
   authentication and classical key exchange are disabled.
-- Rakazo binds HTTP/API to guest loopback. Tailscale Serve is private HTTPS,
-  not Funnel. Tailnet grants must restrict who can reach the host and app.
+- Orca does not sandbox what it runs: terminals and agents have the `orca`
+  user's full permissions, and a paired client can open terminals. The VM is the
+  boundary. That user has no sudo and no route to root.
+- The Orca port is open on the guest's Tailscale interface only, and Orca itself
+  refuses public addresses. Tailnet grants must restrict who can reach the host
+  and the guest. A pairing link is a credential for the whole server.
 - The bridge is NATed, not a LAN bridge. Host SSH is allowed only on explicitly
   configured management interfaces. Never trust the entire guest bridge.
-- **NAT is not egress isolation.** This slice does not claim application egress
-  allowlisting or safe arbitrary code execution. The coding VM needs its own
-  network rules and permission tests before an agent gets execution authority.
-- Rakazo accounts/spaces govern ordinary users, not privacy from the host operator.
-- VM creation and guest-agent readiness do not imply application health. Check
-  Compose health and the HTTP endpoint independently.
+- **NAT is not egress isolation.** The guest can reach the internet, the LAN
+  behind the host, and whatever the tailnet grants allow. This slice does not
+  claim egress allowlisting or safe arbitrary code execution. Add network rules
+  and scoped credentials before signing agents in to accounts that matter.
+- Nothing in the guest is private from the host operator.
+- VM creation and guest-agent readiness do not imply the server is up. Check it
+  independently with `fleet-orca check`.
 
 ## Configuration, secrets and state
 
@@ -82,16 +92,17 @@ hardware modules can appear in the local Nix store: never put passwords, private
 keys or API credentials in Nix expressions. Do not upload machine-specific
 closures to public caches.
 
-Rakazo generates its encryption/auth/database secrets at runtime in a private
-guest directory. Never rotate these just to rebuild an OS. Guest image replacement
-is blocked by OpenTofu's `prevent_destroy`; image changes are ignored for an
-existing VM. OS/application updates are explicit in-place operations.
+Orca generates its pairing identity and credential-sealing key at first start, in
+the `orca` user's home, and agent sign-ins are stored there too. Guest image
+replacement is blocked by OpenTofu's `prevent_destroy`; image changes are ignored
+for an existing VM. OS and Orca updates are explicit in-place operations.
 
 ## Next slice
 
-Provision a separate coding VM, establish GitHub-scoped credentials and network
-boundaries, then connect a coding harness to Rakazo. That is not implemented here.
-BeanCounter and its Finance MCP follow in the application repositories.
+The Orca VM is the coding VM, but agents are not set up in it: no agent CLI is
+installed or signed in. Before that, establish GitHub-scoped credentials and
+egress boundaries for the guest. That is not implemented here. BeanCounter and
+its Finance MCP follow in the application repositories.
 
 A future FleetBot can inspect inventory and propose provisioning through a narrow
 operator service built on these workflows. It must not inherit the bootstrap

@@ -10,6 +10,7 @@ import platform
 import pwd
 import re
 import runpy
+import secrets
 import shutil
 import socket
 import stat
@@ -22,10 +23,10 @@ PHASES = (
     "Discover hardware and prepare private configuration without replacing existing settings.",
     "Build the host configuration; request approval before activating it.",
     "Enroll the host in Tailscale if necessary.",
-    "Build the Rakazo image and review an OpenTofu plan; request approval before applying.",
+    "Build the Orca image and review an OpenTofu plan; request approval before applying.",
     "Update an existing guest in place only if needed and explicitly approved.",
-    "Enroll the guest, configure private HTTPS, and check application readiness.",
-    "Offer a private first-account setup link.",
+    "Enroll the guest in Tailscale and check that the Orca server accepts connections.",
+    "Show how to pair a client.",
 )
 PUBLIC_INPUTS = ("flake.nix", "flake.lock", "nix", "infra", "services", "scripts")
 SSH_POLICY = json.loads((Path(__file__).resolve().parents[1] / "services/ssh/policy.json").read_text())
@@ -45,6 +46,22 @@ def run(command, *, capture=False, allowed=(0,), env=None):
 
 def approve(message):
     return input(f"{message} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def create_once(path, content):
+    """Publish a complete private file atomically, without replacing an existing one."""
+    temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    try:
+        with open(temporary, "x", opener=lambda p, flags: os.open(p, flags, 0o600)) as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            pass
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def private_directory(path):
@@ -186,7 +203,6 @@ def validate_admin_keys(keys):
 def prepare_private(source, state, args):
     private = state / "private"
     private_directory(private)
-    create_once = runpy.run_path(str(source / "services/rakazo/initialise.py"))["create_once"]
     inventory = runpy.run_path(str(source / "scripts/discover-host.py"))
     if not (private / "hardware.json").exists():
         inventory["write_private"](private / "hardware.json", inventory["collect"]("Linux"))
@@ -215,7 +231,7 @@ def prepare_private(source, state, args):
         routes = json.loads(run(["ip", "-json", "route", "show", "table", "all"], capture=True).stdout)
         create_once(variables, json.dumps({
             "bridge_address": select_bridge(routes),
-            "rakazo_cpus": 4, "rakazo_memory": "12GiB", "rakazo_disk": "100GiB",
+            "orca_cpus": 2, "orca_memory": "2GiB", "orca_disk": "20GiB",
         }, indent=2) + "\n")
     return private
 
@@ -234,7 +250,7 @@ def enroll(prefix):
     return status
 
 
-def converge(source, state, private, *, account_setup=False):
+def converge(source, state, private):
     env = dict(os.environ, FLEET_PRIVATE_DIR=str(private))
     flake = f"path:{source}"
     host_system = state / "host-system"
@@ -252,8 +268,8 @@ def converge(source, state, private, *, account_setup=False):
     enroll([])
     run(["systemctl", "start", "incus.service"])
 
-    image = state / "rakazo-image"
-    run(["nix", "build", f"{flake}#rakazo-image", "--out-link", image])
+    image = state / "orca-image"
+    run(["nix", "build", f"{flake}#orca-image", "--out-link", image])
     tofu_state = state / "tofu"
     private_directory(tofu_state)
     # Provider caches/backend metadata must not mutate the flake source: doing so
@@ -270,7 +286,7 @@ def converge(source, state, private, *, account_setup=False):
                 target_file.chmod(0o600)
     tofu = ["tofu", f"-chdir={work}"]
     run([*tofu, "init", "-input=false", f"-backend-config=path={tofu_state / 'terraform.tfstate'}"])
-    plan = private / "rakazo.tfplan"
+    plan = private / "orca.tfplan"
     result = run([
         *tofu, "plan", "-input=false", "-detailed-exitcode",
         f"-var-file={private / 'infra.tfvars.json'}",
@@ -281,36 +297,23 @@ def converge(source, state, private, *, account_setup=False):
             raise ValueError("Infrastructure apply declined. No later phase was run.")
         run([*tofu, "apply", "-input=false", plan])
 
-    guest = ["incus", "--project", "fleet-services", "exec", "rakazo", "--"]
+    guest = ["incus", "--project", "fleet-services", "exec", "orca", "--"]
     desired = run(["nix", "eval", "--raw",
-                   f"{flake}#nixosConfigurations.rakazo.config.system.build.toplevel.outPath"],
+                   f"{flake}#nixosConfigurations.orca.config.system.build.toplevel.outPath"],
                   capture=True).stdout.strip()
     current = run([*guest, "readlink", "-f", "/run/current-system"], capture=True).stdout.strip()
     if current != desired:
-        if not approve("Update the existing guest OS/application in place? A restorable backup is required."):
+        if not approve("Update the existing guest OS and Orca server in place? A restorable backup is required."):
             raise ValueError("Guest update declined; the existing guest was left in place.")
-        run(["/run/current-system/sw/bin/fleet-rakazo-update", "--apply"])
-    run([*guest, "systemctl", "start", "rakazo.service"])
-    status = enroll(guest)
-    hostname = status.get("Self", {}).get("DNSName", "").rstrip(".")
-    if not hostname or not re.fullmatch(r"[a-zA-Z0-9.-]+\.ts\.net", hostname):
-        raise ValueError("The guest needs a Tailscale DNS name with tailnet HTTPS enabled.")
-    origin = f"https://{hostname}"
-    existing = run([*guest, "cat", "/var/lib/rakazo/site.env"], capture=True).stdout
-    if f"WEB_ORIGIN={origin}\n" not in existing:
-        run([*guest, "fleet-rakazo-configure", origin])
-        run([*guest, "systemctl", "restart", "rakazo.service"])
-    run([*guest, "tailscale", "serve", "--bg", "--yes", "http://127.0.0.1:5173"])
-    run([*guest, "fleet-rakazo", "check"])
-    print(f"Rakazo is ready at {origin}. Restrict access with your tailnet grants.")
-    marker = private / "account-setup-offered"
-    if account_setup or not marker.exists():
-        print("First-account setup link (private credential; not saved by fleet):")
-        result = run([*guest, "fleet-rakazo", "first-account"], allowed=(0, 1))
-        if result.returncode == 0:
-            marker.touch(mode=0o600)
-        else:
-            print("No setup link issued. An existing account may already have completed setup.")
+        run(["/run/current-system/sw/bin/fleet-orca-update", "--apply"])
+    identity = enroll(guest).get("Self", {})
+    address = identity.get("DNSName", "").rstrip(".") or next(iter(identity.get("TailscaleIPs", [])), "")
+    if not re.fullmatch(r"[a-zA-Z0-9.:-]+", address):
+        raise ValueError("The guest has no Tailscale address; rerun after authorizing the device.")
+    run([*guest, "fleet-orca", "check"])
+    print(f"Orca is running at {address}, reachable only from your tailnet. Restrict access with tailnet grants.")
+    print("To pair a client, print a pairing link (a private credential; fleet does not save it):")
+    print(f"  sudo incus --project fleet-services exec orca -- fleet-orca cli pair --address {address}")
 
 
 def main():
@@ -319,7 +322,6 @@ def main():
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/fleet"))
     parser.add_argument("--admin-user")
     parser.add_argument("--ssh-key", help="Existing local SSH public-key/authorized_keys file")
-    parser.add_argument("--account-setup", action="store_true", help="Offer another first-account setup link")
     parser.add_argument("--dry-run", action="store_true", help="Describe phases; do not inspect or change any host")
     args = parser.parse_args()
     if args.dry_run:
@@ -340,7 +342,7 @@ def main():
             source = snapshot(args.source.resolve(), state)
             private = prepare_private(source, state, args)
             print("Private inventory/configuration preserved. Review the plan before approving changes.")
-            converge(source, state, private, account_setup=args.account_setup)
+            converge(source, state, private)
             record_current(source, state)
     except (OSError, ValueError, RuntimeError, KeyError, EOFError) as error:
         parser.exit(1, f"fleet bootstrap: {error}\n")

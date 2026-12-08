@@ -8,19 +8,19 @@ variables {
 run "isolated_vm" {
   command = plan
   assert {
-    condition     = incus_instance.rakazo.type == "virtual-machine"
-    error_message = "Rakazo must run in a VM, not a shared-kernel container."
+    condition     = incus_instance.orca.type == "virtual-machine"
+    error_message = "Orca runs unsandboxed agents: it must be a VM, not a shared-kernel container."
   }
   assert {
-    condition     = incus_instance.rakazo.config["boot.autostart"] == "true"
-    error_message = "Rakazo must restart after a host reboot."
+    condition     = incus_instance.orca.config["boot.autostart"] == "true"
+    error_message = "Orca must restart after a host reboot."
   }
   assert {
     condition     = incus_network.services.config["ipv6.address"] == "none"
     error_message = "Do not introduce an unmanaged IPv6 path."
   }
   assert {
-    condition     = length(incus_profile.rakazo.device) == 2
+    condition     = length(incus_profile.orca.device) == 2
     error_message = "Only the guest root disk and network may be attached."
   }
 }

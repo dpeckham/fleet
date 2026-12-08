@@ -6,7 +6,6 @@ After the initial ISO installation, run the README's bootstrap command on the
 host. Rerun it with the reviewed fleet revision to reconcile changes. It requests
 approval before host activation, infrastructure apply, or an existing guest
 upgrade. Existing private settings are preserved, not regenerated on every run.
-Use `--account-setup` to request another setup link if the first expired.
 
 Bootstrap keeps public source snapshots under `/var/lib/fleet/releases` and points
 `/var/lib/fleet/current` at the last successful one. Its OpenTofu working directory
@@ -28,20 +27,39 @@ and encrypted off-host backups. See [macOS operations](macos.md) for Lima.
 
 ```sh
 sudo incus --project fleet-services list
-sudo incus --project fleet-services exec rakazo -- fleet-rakazo status
-sudo incus --project fleet-services exec rakazo -- fleet-rakazo check
-sudo incus --project fleet-services exec rakazo -- journalctl -u rakazo --since today
+sudo incus --project fleet-services exec orca -- fleet-orca check
+sudo incus --project fleet-services exec orca -- fleet-orca cli status
+sudo incus --project fleet-services exec orca -- journalctl _UID=1000 --since today
 ```
 
-`status` does not prove health. `check` requires the expected services, healthy
-database/API/worker, successful one-shot jobs, and reachable HTTP endpoints.
-Local health checks do not verify phone
-access, authorization boundaries or notification delivery.
+`check` requires the server's service to be active and its port to accept a
+connection. It does not prove that a client can pair or that any agent works.
+`fleet-orca cli <arguments>` runs Orca's own CLI (`orca-ide`) as the `orca` user.
 
-`fleet-rakazo first-account` prints the upstream short-lived setup credential.
-Do not save it in terminal recordings or public logs. Registration remains
-disabled. Set up additional users using the pinned release's account-admission
-documentation; do not temporarily open unbounded signup.
+The guest has no SSH server. Open a shell as the `orca` user, which is the user
+terminals and agents run as:
+
+```sh
+sudo incus --project fleet-services exec orca -- fleet-orca shell
+```
+
+`incus exec` gives commands a bare environment; `fleet-orca shell` and
+`fleet-orca cli` use a login shell so they see what the server sees.
+
+## Pair a client
+
+```sh
+sudo incus --project fleet-services exec orca -- fleet-orca cli pair --address <guest tailnet name>
+```
+
+This prints an `orca://pair?...` link for the desktop app (Settings → Remote Orca
+Servers → Add Server). The link grants access to the whole server, including
+terminals: treat it as a password and keep it out of recordings and logs. An
+unused link is reused until `--rotate` replaces it. List and revoke access with
+`fleet-orca cli pair devices` and `fleet-orca cli pair revoke <id>`.
+
+Agent CLIs are not installed or signed in by fleet. Whatever is added there runs
+with the `orca` user's permissions and the guest's network access.
 
 ## Rebuild the host
 
@@ -57,32 +75,36 @@ sudo env FLEET_PRIVATE_DIR=/var/lib/fleet/private \
 Do not install the `check-host` evaluation fixture. Do not upload this machine's configuration
 or closures to a public cache.
 
-## Update Rakazo / its guest OS
+## Update Orca / its guest OS
 
 Updates are reviewed dependency changes, not automatic upstream installers.
 
 1. Update the nixpkgs pin and lock for OS/security fixes as appropriate.
-2. Select a Rakazo release. Update `services/rakazo/upstream.json` with its exact
-   source commit, Compose SHA-256 SRI hash, and app manifest digest.
-3. Update the four app image references in `compose.override.yaml`. Review the new
-   upstream Compose file and release notes for migrations and configuration changes.
-4. Run the validation suite. Take a restorable off-host backup before updating.
-5. Rebuild/switch the host, then explicitly run:
+2. Select an Orca release. In `services/orca/upstream.json`, set `version` and the
+   SRI form of the SHA-256 that the release publishes for
+   `orca-server-linux-x64.tar.gz` in `orca-server-sha256sums.txt`. Read the release
+   notes; Orca releases frequently.
+3. Run the validation suite. Take a restorable off-host backup before updating.
+4. Rerun the bootstrap with the reviewed revision. It rebuilds and switches the
+   host, then asks before updating the guest. The guest step alone is:
 
 ```sh
-sudo fleet-rakazo-update --apply
+sudo fleet-orca-update --apply
 ```
 
 This copies the Nix closure through `incus exec`, sets the guest's NixOS system
-profile and activates it in place. Application secrets and Docker volumes remain.
-Image changes do not trigger replacement of the VM in OpenTofu. Rebuild the image
-for future installations separately. Changes to CPU/memory/disk/network go through
+profile, activates it in place and restarts the Orca server. Open terminals
+belong to Orca's terminal daemon and survive that restart; repositories, pairings
+and agent sign-ins stay in the `orca` user's home.
+Image changes do not trigger replacement of the VM in OpenTofu; the stored image
+is only for future installations. Changes to CPU/memory/disk/network go through
 an OpenTofu plan; some changes require a maintenance restart.
 Guest kernel/bootloader changes require an explicitly scheduled guest reboot.
 
-**NixOS rollback does not roll back a database migration.** Restore a compatible
-application/database backup when required; do not blindly downgrade images.
-The local guest encryption key is required to decrypt restored application data.
+Orca's files are deployed unmodified in the read-only Nix store, so Orca cannot
+update itself in place: a new version arrives only through the pin. At each start
+it logs one `refused stop request ... EROFS` line for the same reason; that line
+is expected.
 
 ## Backups and recovery
 
@@ -93,7 +115,8 @@ Back up:
 
 - Private host modules, hardware reports and any LUKS recovery material.
 - OpenTofu state and state backups, privately saved plans if retained.
-- The entire Rakazo guest, including `/var/lib/rakazo` and Docker volumes.
+- The entire Orca guest. `/home/orca` holds repositories, pairings, the key that
+  seals stored credentials, and agent sign-ins.
 - Guest Tailscale state, handled as an identity credential.
 
 For a consistent initial full-VM backup, stop the guest cleanly, export it with
@@ -117,10 +140,6 @@ mise run test
 mise run infra:validate
 ```
 
-On a Nix-capable machine, `mise run infra:compose` verifies the downloaded upstream
-Compose hash and its actual merged configuration (services, mounts, ports,
-digests and execution restrictions) without starting a Docker daemon.
-
 On a Nix-capable machine, evaluate the public example without private inputs:
 
 ```sh
@@ -128,5 +147,7 @@ nix eval --raw path:.#checks.x86_64-linux.configuration.drvPath
 ```
 
 That forces NixOS assertions and derivation evaluation, **not** an actual AMD
-image build or boot. Build the guest image on x86_64 Linux and verify actual
-hardware/device behavior before calling the target deployment operational.
+image build or boot. `nix build path:.#checks.x86_64-linux.orca-server` fetches the
+pinned Orca release and checks it is the pinned version. Only the guest itself
+proves the server starts: build the image on x86_64 Linux and run `fleet-orca
+check` in the VM before calling the deployment operational.

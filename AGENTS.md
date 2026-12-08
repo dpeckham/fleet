@@ -23,6 +23,6 @@
   or, as an interim until Apple's OpenSSH supports it, `ssh-ed25519`;
   `services/ssh/policy.json` is the single list. `ed25519-sk` is not accepted.
 - Use mise for local development tooling; NixOS declares deployed OS packages.
-- Validate with `mise run test`, `mise run infra:validate`, NixOS derivation
-  evaluation, and `mise run infra:compose` on a Nix-capable machine.
+- Validate with `mise run test`, `mise run infra:validate`, and NixOS derivation
+  evaluation on a Nix-capable machine.
   Distinguish static/mocked validation from actual image builds and hardware boots.

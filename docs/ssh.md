@@ -93,9 +93,11 @@ the algorithm rejects the whole file, for every host.
 ## Host identity
 
 The host has one host key per signature algorithm in the policy, generated on the
-host at runtime. A client records the one it negotiates: ML-DSA where it can,
-Ed25519 otherwise. Read every fingerprint on the host console and compare each
-before trusting it:
+host at runtime. Which one a client checks depends on the client. `fleet`
+negotiates ML-DSA where the client implements it. The macOS client can only use
+Ed25519. Plain `ssh` with a newer client prefers a key type it already knows for
+the host, and otherwise Ed25519. Read every fingerprint on the host console and
+compare each before trusting it:
 
 ```sh
 for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -l -f "$key"; done

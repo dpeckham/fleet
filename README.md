@@ -14,6 +14,7 @@ host-management access.
 - [macOS / Lima](docs/macos.md)
 - [SSH policy and key enrollment](docs/ssh.md)
 - [Updates, private state, backups and recovery](docs/operations.md)
+- [Factory identity and secrets](docs/factory.md)
 
 Real hardware modules, addresses, keys, tfvars, plans and state belong outside the
 checkout or in ignored `private/`. Linux resource lifecycle is managed only by
@@ -90,8 +91,9 @@ rerunnable. It installs Incus, KVM, `docker-sbx`, Tailscale, and the factory
 checkout. It does not partition disks or apply OpenTofu. Before a wipe,
 `fleet deprovision <host>` is the read-only check that uncommitted work is not
 left only on that machine. The runbook starts with it. The rest of the
-wipe-and-rebuild steps, the factory credential, and the OpenSSH gap are in
-[the Ubuntu runbook](docs/ubuntu.md).
+wipe-and-rebuild steps, the factory credential, and what this release's OpenSSH
+supports are in [the Ubuntu runbook](docs/ubuntu.md). The factory's own identity
+(a 1Password vault and two GitHub Apps) is in [Factory identity and secrets](docs/factory.md).
 
 ## Operator CLI and macOS VMs
 

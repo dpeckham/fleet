@@ -299,6 +299,46 @@ def ubuntu_provision(settings, host_name, bundle, dry_run):
     click.echo(f"Provisioned {host_name}.")
 
 
+@cli.group("github-app", context_settings=CONTEXT, epilog=examples(
+    "fleet github-app create coder --name example-factory-coder",
+    "fleet github-app create reviewer --name example-factory-reviewer",
+))
+def github_app_group():
+    """Register the factory's GitHub Apps. Their keys go to 1Password, not to disk."""
+
+
+@github_app_group.command("create", context_settings=CONTEXT, epilog=examples(
+    "fleet github-app create coder --name example-factory-coder",
+    "fleet github-app create reviewer --name example-factory-reviewer --no-browser",
+))
+@click.argument("role", type=click.Choice(["coder", "reviewer"]))
+@click.option("--name", required=True,
+              help="App name. GitHub requires it to be unique across all of GitHub.")
+@click.option("--vault", default="Factory", show_default=True,
+              help="1Password vault that receives the App's private key.")
+@click.option("--no-browser", is_flag=True, help="Print the link and do not open a browser.")
+def github_app_create(role, name, vault, no_browser):
+    """Register one App. You confirm it on GitHub; fleet stores its key in 1Password.
+
+    The App is private, receives no webhooks, and may read and write code,
+    pull requests and issues in the repositories you install it on. Its
+    private key is not printed.
+    """
+    from . import github_app
+
+    github_app.check_name(name)
+    github_app.ensure_unregistered(role, vault)
+    registration = github_app.Registration(role, name)
+    click.echo(f"Open {registration.url} and confirm the App on GitHub.")
+    if not no_browser:
+        click.launch(registration.url)
+    app = registration.wait()
+    github_app.store(app, role, vault)
+    click.echo(f"Registered {app['slug']} (App id {app['app_id']}). "
+               f"Its key is in the {vault} vault as {github_app.item_title(role)}.")
+    click.echo(f"Install it on the repositories the factory works on: {github_app.install_url(app['slug'])}")
+
+
 def main():
     cli()
 

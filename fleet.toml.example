@@ -14,11 +14,22 @@ address = "local"
 # identity = "/private/path/to/client-key"
 
 # Incus registration is for read-only status; provisioning belongs to OpenTofu.
+# os defaults to nixos for an incus host and macos for a lima host.
 # [host.linux]
 # backend = "incus"
+# os = "nixos"
 # address = "host.example"
 # user = "operator"
 # project = "fleet-services"
+
+# Ubuntu 26.04 host. Install media and provisioning are documented in docs/ubuntu.md.
+# Disk, keys, Tailscale, and the factory credential belong in private settings,
+# not in this inventory.
+# [host.server]
+# backend = "incus"
+# os = "ubuntu"
+# address = "host.example"
+# user = "operator"
 
 [vm.service]
 host = "mac"

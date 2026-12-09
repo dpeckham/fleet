@@ -94,6 +94,15 @@ sudo env FLEET_PRIVATE_DIR=/var/lib/fleet/private \
 Do not install the `check-host` evaluation fixture. Do not upload this machine's configuration
 or closures to a public cache.
 
+## Replace the NixOS host with Ubuntu
+
+Take the backups in this document first. A wipe destroys the NixOS system, the
+Incus guest, and anything that exists only on that disk. The rebuild is a
+different OS path: autoinstall from a pinned Ubuntu 26.04 ISO, then
+`fleet ubuntu provision`. Commands in the NixOS sections above do not apply to
+the Ubuntu host. The full sequence, including how to supply the factory
+credential, is [the Ubuntu runbook](ubuntu.md).
+
 ## Update Orca / its guest OS
 
 Updates are reviewed dependency changes, not automatic upstream installers.

@@ -65,6 +65,8 @@ def test_hardware_inventory_refuses_public_directory(tmp_path):
     "infra/incus/override.tf", "infra/incus/override.tf.json",
     "infra/incus/local_override.tf", "infra/incus/local_override.tf.json",
     "result", "result-image", "guest.qcow2", "guest.qcow2.backup", "installer.iso",
+    "private/ubuntu/host.toml", "private/ubuntu/host/autoinstall/user-data",
+    "private/ubuntu/host/seed.iso", "private/ubuntu/factory-deploy-key",
     "guest.img", "guest.raw", "metadata.tar.xz",
     ".venv/bin/python", "__pycache__/module.pyc", ".pytest_cache/state",
     ".ruff_cache/state", ".mypy_cache/state", ".coverage", ".coverage.local",
@@ -81,6 +83,8 @@ def test_private_artifacts_are_git_ignored(name):
     "nix/fixtures/host.nix", "infra/incus/.terraform.lock.hcl", "flake.lock",
     "uv.lock", "mise.toml", "infra/incus/main.tf", "infra/lima/service.yaml",
     "services/orca/upstream.json", "services/orca/.env.example",
+    "services/ubuntu/release.json", "services/ubuntu/github_known_hosts",
+    "ubuntu-host.toml.example", "docs/ubuntu.md", "scripts/ubuntu_provision.py",
     "infra/incus/infra.tfvars.example", "infra/incus/infra.tfvars.json.example",
 ])
 def test_public_sources_and_templates_remain_trackable(name):

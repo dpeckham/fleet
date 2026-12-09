@@ -1,0 +1,52 @@
+{
+  "version": "26.04",
+  "codename": "resolute",
+  "architectures": ["x86_64"],
+  "dpkgArchitecture": "amd64",
+  "iso": {
+    "name": "ubuntu-26.04.1-live-server-amd64.iso",
+    "url": "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-live-server-amd64.iso",
+    "sha256": "cc8a95cde20f6ced61a322420de00f10cc3c90ced545daa46cb9c1a117f1d927"
+  },
+  "openssh": {
+    "version": "10.2p1",
+    "signatures": ["ssh-ed25519"],
+    "gap": "Ubuntu 26.04 ships OpenSSH 10.2p1. It has no ssh-mldsa44-ed25519, which NixOS hosts require via OpenSSH 10.6p2. The provisioner enables only the policy algorithms this sshd advertises and never adds a classical key exchange."
+  },
+  "packages": {
+    "base": [
+      "ca-certificates",
+      "curl",
+      "gnupg",
+      "git",
+      "python3",
+      "openssh-server",
+      "nftables",
+      "software-properties-common"
+    ],
+    "kvm": ["qemu-kvm", "qemu-system-x86"],
+    "incus": "incus",
+    "sandboxes": "docker-sbx",
+    "tailscale": "tailscale"
+  },
+  "opentofu": {
+    "version": "1.13.11",
+    "filename": "tofu_1.13.11_amd64.deb",
+    "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_amd64.deb",
+    "sha256": "b776a15e6e9d77815ff7277c6291be569893cdcd4526924314e856d00a0828fc"
+  },
+  "docker": {
+    "keyUrl": "https://download.docker.com/linux/ubuntu/gpg",
+    "fingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+    "repo": "https://download.docker.com/linux/ubuntu",
+    "suite": "resolute",
+    "component": "stable"
+  },
+  "tailscale": {
+    "keyUrl": "https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg",
+    "fingerprint": "2596A99EAAB33821893C0A79458CA832957F5868",
+    "repo": "https://pkgs.tailscale.com/stable/ubuntu",
+    "suite": "resolute",
+    "component": "main"
+  }
+}

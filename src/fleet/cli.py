@@ -38,7 +38,7 @@ class FleetGroup(click.Group):
 @click.group(cls=FleetGroup, context_settings=CONTEXT,
              epilog=examples("fleet host list", "fleet status", "fleet vm create service"))
 def cli():
-    """Manage infrastructure, not application repositories or agent processes."""
+    """Manage infrastructure. Ubuntu provisioning installs one configured factory checkout."""
 
 
 @cli.group(context_settings=CONTEXT, epilog=examples("fleet host add mac --backend lima", "fleet host list"))
@@ -48,13 +48,16 @@ def host():
 
 @host.command("add", context_settings=CONTEXT,
               epilog=examples("fleet host add mac --backend lima",
-                              "fleet host add linux --backend incus --ssh operator@host.example"))
+                              "fleet host add linux --backend incus --ssh operator@host.example",
+                              "fleet host add server --backend incus --os ubuntu --ssh operator@host.example"))
 @click.argument("name")
 @click.option("--backend", type=click.Choice(BACKENDS), required=True)
+@click.option("--os", "host_os", type=click.Choice(["nixos", "ubuntu", "macos"]), default=None,
+              help="Host OS. Defaults to nixos for incus and macos for lima.")
 @click.option("--ssh", "target", default="", help="USER@HOST[:PORT]; omit for this computer.")
 @click.option("--identity", type=click.Path(exists=True, dir_okay=False), default=None,
               help="Existing local SSH private-key path. Its contents are never copied.")
-def host_add(name, backend, target, identity):
+def host_add(name, backend, target, identity, host_os):
     """Record connection details; enable SSH/Tailscale separately on macOS."""
     user, address, port = "", "local", 22
     if target:
@@ -68,7 +71,7 @@ def host_add(name, backend, target, identity):
             port = int(port_text)
         if separator and not user:
             raise FleetError("expected USER@HOST[:PORT]")
-    Inventory().set_host(Host(name, backend, address, user, port, identity or ""))
+    Inventory().set_host(Host(name, backend, address, user, port, identity or "", os=host_os or ""))
     click.echo(f"Registered {name}. No host configuration changed.")
 
 
@@ -76,7 +79,7 @@ def host_add(name, backend, target, identity):
 def host_list():
     """List registered hosts."""
     for entry in Inventory().hosts().values():
-        click.echo(f"{entry.name}\t{entry.backend}\t{entry.address}")
+        click.echo(f"{entry.name}\t{entry.backend}\t{entry.address}\t{entry.os}")
 
 
 @cli.command(context_settings=CONTEXT, epilog=examples("fleet status", "fleet status --json"))
@@ -195,6 +198,71 @@ def completion(shell):
     """Print shell completion setup."""
     completer = get_completion_class(shell)(cli, {}, "fleet", "_FLEET_COMPLETE")
     click.echo(completer.source())
+
+
+@cli.group(context_settings=CONTEXT, epilog=examples(
+    "fleet ubuntu autoinstall --settings private/ubuntu/host.toml",
+    "fleet ubuntu provision --settings private/ubuntu/host.toml --dry-run",
+))
+def ubuntu():
+    """Build Ubuntu autoinstall media and provision an installed Ubuntu host."""
+
+
+@ubuntu.command("autoinstall", context_settings=CONTEXT, epilog=examples(
+    "fleet ubuntu autoinstall --settings private/ubuntu/host.toml",
+    "fleet ubuntu autoinstall --settings private/ubuntu/host.toml --media",
+))
+@click.option("--settings", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="Mode-0600 private install settings. Never commit this file.")
+@click.option("--output", type=click.Path(file_okay=False), default=None,
+              help="Destination directory. Default: beside the settings file.")
+@click.option("--media", is_flag=True, help="Also build a CIDATA seed ISO. Requires xorriso.")
+def ubuntu_autoinstall(settings, output, media):
+    """Write autoinstall files from private settings. Does not boot or partition anything."""
+    from .ubuntu import default_autoinstall_output, load_release, load_settings, write_autoinstall
+
+    loaded = load_settings(settings)
+    destination = Path(output) if output else default_autoinstall_output(settings, loaded)
+    write_autoinstall(loaded, load_release(), destination, media=media, settings_path=Path(settings))
+    click.echo(f"Wrote autoinstall files to {destination}.")
+    click.echo("user-data contains the Tailscale auth key. Delete the directory after the install.")
+
+
+@ubuntu.command("provision", context_settings=CONTEXT, epilog=examples(
+    "fleet ubuntu provision --settings private/ubuntu/host.toml --dry-run",
+    "fleet ubuntu provision --settings private/ubuntu/host.toml --host server",
+    "fleet ubuntu provision --settings private/ubuntu/host.toml --bundle private/ubuntu/bundle",
+))
+@click.option("--settings", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="Mode-0600 private install settings. Never commit this file.")
+@click.option("--host", "host_name", default=None, shell_complete=complete_names("hosts"),
+              help="Registered Ubuntu host to provision over SSH.")
+@click.option("--bundle", type=click.Path(file_okay=False), default=None,
+              help="Write a root-runnable bundle instead of contacting a host.")
+@click.option("--dry-run", is_flag=True, help="Validate settings and print the plan. Do not contact a host.")
+def ubuntu_provision(settings, host_name, bundle, dry_run):
+    """Install Incus, KVM, Docker Sandboxes, Tailscale, SSH policy, and the factory."""
+    from .ubuntu import load_settings, plan_text, provision_remote, write_bundle
+
+    if dry_run and (host_name or bundle):
+        raise FleetError("pass only --dry-run, or one of --host and --bundle")
+    if bool(host_name) == bool(bundle) and not dry_run:
+        raise FleetError("pass --host to provision over SSH, or --bundle to write files for the console")
+    loaded = load_settings(settings)
+    if dry_run:
+        click.echo(plan_text(), nl=False)
+        click.echo("No host was contacted.")
+        return
+    if bundle:
+        write_bundle(Path(bundle), loaded)
+        click.echo(f"Wrote {bundle}. Copy it to the host and, as root, run:")
+        click.echo(f"  python3 {bundle}/ubuntu_provision.py --settings {bundle}/settings.json")
+        return
+    host = Inventory().host(host_name)
+    if host.os != "ubuntu":
+        raise FleetError(f"{host_name} is a {host.os} host; this command provisions os = ubuntu only")
+    provision_remote(host, loaded)
+    click.echo(f"Provisioned {host_name}.")
 
 
 def main():

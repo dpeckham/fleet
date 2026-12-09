@@ -114,6 +114,37 @@ first contact.
 Fleet never copies your client private key to the server. Guest administration
 uses `incus exec` instead of SSH.
 
+## Ubuntu hosts
+
+Ubuntu 26.04 LTS ships OpenSSH 10.2p1. The policy's `hostMinimumVersion` is
+10.6p2, the first OpenSSH with final `ssh-mldsa44-ed25519` signatures, so an
+Ubuntu host cannot present an ML-DSA host key or accept an ML-DSA user key
+until its `sshd` grows that algorithm.
+
+The provisioner asks `sshd -Q` and enables the intersection with
+`services/ssh/policy.json`. It does not add a classical key exchange. On 10.2p1
+the expected result is `ssh-ed25519` signatures over the hybrid key exchanges
+that binary advertises. `services/ubuntu/release.json` lists the signature
+algorithms autoinstall will accept; today that list is only `ssh-ed25519`.
+Put an Ed25519 administrator key in the private settings. A client that offers
+only ML-DSA cannot log in. Fleet's client also offers Ed25519, and so does the
+macOS client, over the hybrid key exchanges they share with this server.
+
+Until the first provision, the installed system is the distro sshd with password
+authentication already disabled and the administrator's public key in the home
+directory. Provisioning replaces that with a root-owned
+`AuthorizedKeysFile`, `PermitRootLogin no`, and the algorithm intersection.
+Homedir `authorized_keys` edits do not grant access after that. Re-provision to
+change keys.
+
+`UsePAM yes` stays on because Ubuntu account handling expects it. It does not
+turn password authentication back on.
+
+When Ubuntu ships OpenSSH 10.6p2 or newer, the next provision notices the new
+algorithm in `sshd -Q` and starts using it. Update `openssh.signatures` in
+`services/ubuntu/release.json` so autoinstall accepts the same keys, and record
+that the gap has closed.
+
 ## macOS hosts
 
 macOS Remote Login is not configured by fleet. Local Lima management needs no

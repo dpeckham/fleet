@@ -84,16 +84,22 @@ def run(host, command, *, stdin=None, interactive=False):
         raise FleetError(f"command failed on {host.name} (exit {result.returncode})")
 
 
-def probe(host, command):
+def probe(host, command, *, stdin=None, timeout=60, binary=False):
+    data = stdin.encode() if binary and isinstance(stdin, str) else stdin
     try:
         result = subprocess.run(
-            host_argv(host, command), capture_output=True, text=True,
-            check=False, timeout=60,
+            host_argv(host, command), input=data, capture_output=True,
+            text=not binary, check=False, timeout=timeout,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
+    except OSError as error:
         raise FleetError(f"cannot reach {host.name}") from error
+    except subprocess.TimeoutExpired as error:
+        raise FleetError(f"{host.name} did not finish within {timeout}s") from error
     if result.returncode:
-        detail = result.stderr.strip()
+        detail = result.stderr
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", "replace")
+        detail = detail.strip()
         message = f"cannot query {host.name} (exit {result.returncode})"
         if detail:
             message += f": {detail[:2000]}"

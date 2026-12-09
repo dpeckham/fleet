@@ -16,6 +16,17 @@ OS_BY_BACKEND = {"incus": ("nixos", "ubuntu"), "lima": ("macos",)}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$")
 
 
+def check_search_root(path):
+    """A directory scanned on the host, never a value from this checkout."""
+    if not isinstance(path, str) or not path or path.startswith("-"):
+        raise FleetError("search root must be an absolute path or start with ~/")
+    if any(char in path for char in "\n\r\x00"):
+        raise FleetError("search root must be an absolute path or start with ~/")
+    if path != "~" and not path.startswith("~/") and not path.startswith("/"):
+        raise FleetError(f"search root {path!r} must be an absolute path or start with ~/")
+    return path
+
+
 class FleetError(Exception):
     """An operator-facing error, without a traceback."""
 
@@ -44,6 +55,7 @@ class Host:
     identity: str = ""
     project: str = "fleet-services"
     os: str = ""
+    search_roots: tuple = ()
 
     def __post_init__(self):
         check_name("host", self.name)
@@ -67,6 +79,10 @@ class Host:
         if self.local and (self.user or self.identity):
             raise FleetError("local hosts do not take SSH user/identity settings")
         check_name("project", self.project)
+        roots = self.search_roots
+        if isinstance(roots, str) or not isinstance(roots, (list, tuple)):
+            raise FleetError("host search_roots must be an array of paths")
+        self.search_roots = tuple(check_search_root(item) for item in roots)
 
     @property
     def local(self):
@@ -159,8 +175,15 @@ class Inventory:
             self.doc[section][name] = tomlkit.table()
         table = self.doc[section][name]
         for key, value in values.items():
-            if key != "name":
-                table[key] = value
+            if key == "name":
+                continue
+            if key == "search_roots":
+                if not value:
+                    if key in table:
+                        del table[key]
+                    continue
+                value = [check_search_root(item) for item in value]
+            table[key] = value
         content = tomlkit.dumps(self.doc)
         if self.path.exists() and self.path.read_text() == content:
             return

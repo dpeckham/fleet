@@ -1,4 +1,4 @@
-"""Operator CLI for private inventory, read-only fleet status, and Lima VM lifecycle."""
+"""Operator CLI for private inventory, read-only status, a read-only pre-wipe check, and Lima VMs."""
 
 import json
 import os
@@ -8,6 +8,7 @@ import click
 from click.shell_completion import CompletionItem, get_completion_class
 
 from . import runner
+from .deprovision import inspect_host, render_report
 from .inventory import BACKENDS, FleetError, Host, Inventory, VM, root_dir
 
 CONTEXT = {"help_option_names": ["-h", "--help"]}
@@ -198,6 +199,39 @@ def completion(shell):
     """Print shell completion setup."""
     completer = get_completion_class(shell)(cli, {}, "fleet", "_FLEET_COMPLETE")
     click.echo(completer.source())
+
+
+@cli.command("deprovision", context_settings=CONTEXT, epilog=examples(
+    "fleet deprovision server",
+    "fleet deprovision server --json",
+    "fleet deprovision server --root ~/src/extra --no-incus",
+))
+@click.argument("name", metavar="HOST", shell_complete=complete_names("hosts"))
+@click.option("--json", "as_json", is_flag=True, help="Print one JSON document.")
+@click.option("--root", "roots", multiple=True, metavar="PATH",
+              help="Extra host directory to scan. Repeat to add more.")
+@click.option("--no-incus", is_flag=True, help="Do not scan Incus instances.")
+@click.option("--incus", "force_incus", is_flag=True,
+              help="Require an Incus scan. Not clean when Incus cannot be listed.")
+@click.option("--depth", type=click.IntRange(1, 20), default=5, show_default=True,
+              help="Directory levels to walk below each search root.")
+def deprovision(name, as_json, roots, no_incus, force_incus, depth):
+    """Report uncommitted work before a host is wiped. Read-only.
+
+    Uses the inventory SSH settings, including strict host-key checking.
+    Prints "Clean to proceed." and exits 0 only when nothing needs attention.
+    Does not fetch, commit, reset, stash, or delete.
+    """
+    if no_incus and force_incus:
+        raise FleetError("pass only one of --incus and --no-incus")
+    report = inspect_host(
+        Inventory().host(name), roots,
+        incus_mode="off" if no_incus else "on" if force_incus else "auto",
+        depth=depth,
+    )
+    click.echo(json.dumps(report, indent=2) if as_json else render_report(report), nl=as_json)
+    if not report["clean"]:
+        raise SystemExit(1)
 
 
 @cli.group(context_settings=CONTEXT, epilog=examples(

@@ -30,6 +30,11 @@ address = "local"
 # os = "ubuntu"
 # address = "host.example"
 # user = "operator"
+# Optional paths `fleet deprovision` adds to its built-in search. Each path is
+# on that host: absolute, or ~/ for this SSH user's home. The built-in search
+# already covers ~/code and the other usual project directories, the home
+# directory for git repositories, /var/lib/fleet/factory, and /var/lib/fleet.
+# search_roots = ["~/notes/projects"]
 
 [vm.service]
 host = "mac"

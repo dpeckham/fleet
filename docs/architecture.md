@@ -13,8 +13,8 @@ repositories.
 | Application configuration | NixOS guest + pinned Orca release | Not yet implemented |
 | Bot behavior | `dave-bots` | `dave-bots` |
 
-The CLI owns private inventory, read-only instance status, Lima VM lifecycle, and
-the Ubuntu host provisioner. It does not configure NixOS hosts (that is the
+The CLI owns private inventory, read-only instance status, a read-only
+deprovision check, Lima VM lifecycle, and the Ubuntu host provisioner. It does not configure NixOS hosts (that is the
 bootstrap app) or apply OpenTofu. The Ubuntu provisioner checks out one
 configured factory repository and runs its installer; it does not manage agent
 processes. OpenTofu is the only Incus resource owner on both NixOS and Ubuntu

@@ -87,7 +87,47 @@ Back up first. [Operations](operations.md) lists the NixOS host's private
 modules, OpenTofu state, the Orca guest, and Tailscale identity. This sequence
 erases the disk it is pointed at. It does not migrate NixOS state.
 
+`fleet deprovision` is not that backup. It is the read-only check for work that
+exists only as uncommitted files, unpushed commits, local branches, or stashes.
+It does not fetch, commit, reset, stash, or delete. Do not wipe the disk unless
+it prints `Clean to proceed.`
+
 1. On a machine with this checkout, run `mise trust && mise run setup`.
+   Register the host you are about to wipe if it is not in `fleet.toml` yet,
+   then scan it while it is still reachable:
+
+   ```sh
+   fleet host add server --backend incus --os nixos --ssh operator@host.example
+   fleet deprovision server
+   ```
+
+   The command uses the inventory identity and `StrictHostKeyChecking=yes`, the
+   same connection as `fleet status`. It searches the administrator's home for
+   git repositories, and it treats `~/code`, `~/src`, `~/projects`, `~/work`,
+   `~/dev`, and `~/repos` as project directories. It also searches
+   `/var/lib/fleet/factory` (the factory checkout) and any other git repository
+   under `/var/lib/fleet`. Add further directories with the host's
+   `search_roots` or with repeated `--root` options. Paths are on the host.
+   `~/` is that SSH user's home.
+
+   A non-git directory is reported only when it sits in one of those project
+   directories and has a project manifest at its top (`pyproject.toml`,
+   `package.json`, `Cargo.toml`, `go.mod`, `flake.nix`, `Makefile`, and the
+   others named in `scripts/deprovision_scan.sh`). Notes, downloads, cache
+   directories, and the generated snapshots under `/var/lib/fleet` are not
+   reported as projects. Directory symlinks are not followed. Private state
+   and OpenTofu state still have to be backed up from the list above; this
+   check does not copy them.
+
+   Running Incus instances in the host's inventory project are scanned the same
+   way. `incus exec` runs as root, read-only, so a repository owned by `orca`
+   is still read. Stopped instances are named and block `Clean to proceed.`
+   because their disks are not mounted. `--no-incus` skips instances after you
+   have inspected them another way. `--json` prints one document. The process
+   exits nonzero when anything needs attention. Remote-tracking refs are local;
+   the command does not fetch, so a push that this clone has not seen still
+   looks unpushed.
+
 2. Create the mode-0600 settings file. Set the hostname you want (a single DNS
    label). On the machine you are wiping, `lsblk -o NAME,SERIAL,SIZE,MODEL,TRAN`
    and copy the install disk's serial into `disk_serial`. Confirm the serial.

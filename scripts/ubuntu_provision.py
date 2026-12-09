@@ -688,6 +688,11 @@ def sync_factory(settings, paths, known_hosts):
     if status.stdout.strip():
         raise ProvisionError(f"{dest} has local changes; move them aside before provisioning again")
     run(["git", "-C", str(dest), "checkout", "--detach", resolve_ref(dest, factory["ref"])], env=env)
+    # The factory service runs as the unprivileged factory user. Let it traverse
+    # the state directory (no listing) and read the checkout, which holds no
+    # secrets; private/, cache/ and the rest of the state stay 0700.
+    os.chmod(dest.parent, 0o711)
+    run(["chmod", "-R", "go+rX,go-w", str(dest)])
     script = dest / "scripts" / "install.sh"
     if not script.is_file():
         raise ProvisionError("factory checkout has no scripts/install.sh")

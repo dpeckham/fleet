@@ -390,7 +390,8 @@ def enable_if_present(unit):
 
 def ensure_opentofu(release, paths):
     spec = release["opentofu"]
-    code, output = command_output(["tofu", "version"])
+    # A fresh host has no tofu binary yet; treat that as "not installed".
+    code, output = command_output(["tofu", "version"]) if shutil.which("tofu") else (1, "")
     if code == 0 and re.search(rf"\bv{re.escape(spec['version'])}\b", output):
         return
     ensure_dir(paths.cache, 0o700)
@@ -487,7 +488,7 @@ def install_sshd(paths, content):
     temporary = path.with_name("sshd_config.fleet-new")
     write_text(temporary, content, 0o644)
     try:
-        run(["sshd", "-t", "-f", str(temporary)])
+        run(["/usr/sbin/sshd", "-t", "-f", str(temporary)])
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -766,14 +767,14 @@ def validate_normalized(settings, policy):
 
 
 def configure_ssh(settings, policy, release, paths):
-    version = run(["sshd", "-V"], capture=True, allowed=(0, 1))
+    version = run(["/usr/sbin/sshd", "-V"], capture=True, allowed=(0, 1))
     advertised = (version.stderr or "") + (version.stdout or "")
     found = re.search(r"OpenSSH_(\d+\.\d+p\d+)", advertised)
     pinned = release["openssh"]["version"]
     if found and found.group(1) != pinned:
         print(f"OpenSSH is {found.group(1)}; release.json expected {pinned}.")
-    supported_kex = set(command_output(["sshd", "-Q", "kex"])[1].split())
-    supported_keys = set(command_output(["sshd", "-Q", "key"])[1].split())
+    supported_kex = set(command_output(["ssh", "-Q", "kex"])[1].split())
+    supported_keys = set(command_output(["ssh", "-Q", "key"])[1].split())
     signatures, kex = intersect_algorithms(policy, supported_kex, supported_keys)
     missing = [entry["algorithm"] for entry in policy["signatures"] if entry["algorithm"] not in signatures]
     if missing:

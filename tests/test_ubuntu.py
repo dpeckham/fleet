@@ -441,11 +441,11 @@ def test_provision_converges_without_preseed_or_secret_arguments(settings_path, 
         if command[0] == "gpg":
             fingerprint = RELEASE["docker"]["fingerprint"] if "docker" in command[-1] else RELEASE["tailscale"]["fingerprint"]
             return completed(f"fpr:::::::::{fingerprint}:\n")
-        if command[:3] == ["sshd", "-Q", "kex"]:
+        if command[:3] == ["ssh", "-Q", "kex"]:
             return completed("curve25519-sha256\n" + "\n".join(POLICY["kexAlgorithms"]) + "\n")
-        if command[:3] == ["sshd", "-Q", "key"]:
+        if command[:3] == ["ssh", "-Q", "key"]:
             return completed("ssh-ed25519\nssh-rsa\n")
-        if command[:2] == ["sshd", "-V"]:
+        if command[:2] == ["/usr/sbin/sshd", "-V"]:
             return completed(stderr="OpenSSH_10.2p1 Ubuntu\n")
         if command[0] == "ssh-keygen" and "-f" in command:
             Path(command[command.index("-f") + 1]).write_text("key")

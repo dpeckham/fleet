@@ -23,7 +23,7 @@
       "nftables",
       "software-properties-common"
     ],
-    "kvm": ["qemu-kvm", "qemu-system-x86"],
+    "kvm": ["qemu-system-x86"],
     "incus": "incus",
     "sandboxes": "docker-sbx",
     "tailscale": "tailscale"

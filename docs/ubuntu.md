@@ -212,7 +212,7 @@ plan. It does not contact a host.
 
 ## What a provision run installs
 
-- `qemu-kvm` and `qemu-system-x86`, and the administrator in group `kvm`.
+- `qemu-system-x86` (on 26.04 `qemu-kvm` is only a virtual package), and the administrator in group `kvm`.
   `/dev/kvm` must exist (SVM/VT-x enabled). The run stops if it does not.
 - `incus` from Ubuntu's archive. The daemon listens on the local Unix socket.
   The administrator is not added to `incus-admin`; use sudo, as on the NixOS

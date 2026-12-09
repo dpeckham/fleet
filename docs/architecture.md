@@ -13,9 +13,12 @@ repositories.
 | Application configuration | NixOS guest + pinned Orca release | Not yet implemented |
 | Bot behavior | `dave-bots` | `dave-bots` |
 
-The CLI owns private inventory, read-only instance status, and Lima VM lifecycle.
-It does not configure Linux hosts, check out application repos, install agents,
-or manage agent processes. OpenTofu is the only Incus resource owner.
+The CLI owns private inventory, read-only instance status, Lima VM lifecycle, and
+the Ubuntu host provisioner. It does not configure NixOS hosts (that is the
+bootstrap app) or apply OpenTofu. The Ubuntu provisioner checks out one
+configured factory repository and runs its installer; it does not manage agent
+processes. OpenTofu is the only Incus resource owner on both NixOS and Ubuntu
+hosts.
 
 ## Initial Linux deployment
 
@@ -54,6 +57,23 @@ per-user unit (`orca serve --supervise`), declared in Nix instead of generated,
 with telemetry disabled. The guest also provides `mise` for each project's
 toolchain, with its shims on the login `PATH` so that the server, and the
 commands agents run without an interactive shell, find those tools.
+
+## Ubuntu host
+
+Ubuntu 26.04 LTS can replace the NixOS host when the machine has to run Docker
+Sandboxes against the host's KVM device. The guest model does not change: side
+projects run as Incus containers or VMs, and OpenTofu remains the only tool that
+creates Incus pools, networks, projects, and instances. The Ubuntu provisioner
+installs the Incus daemon and does not preseed those resources.
+
+`services/ubuntu/release.json` is the release pin (version, codename, ISO
+checksum, apt repository suites, and the OpenTofu package). Changing Ubuntu
+release means editing that file, not scattering version strings through the
+provisioner. The NixOS path does not read it.
+
+Host-specific values stay in a mode-0600 settings file. Generated autoinstall
+media contains the Tailscale auth key and is written under `private/` or outside
+the checkout. See [the Ubuntu runbook](ubuntu.md).
 
 ## Trust boundaries
 

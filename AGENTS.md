@@ -1,8 +1,10 @@
 # Fleet working rules
 
 - Fleet supports Linux **and macOS**. Preserve Lima infrastructure support.
-- NixOS owns Linux host/guest OS configuration. OpenTofu owns Incus resources.
-  Do not manage the same resource through NixOS preseed and OpenTofu.
+- NixOS owns the NixOS host and the Orca guest. Ubuntu hosts are provisioned by
+  `scripts/ubuntu_provision.py` from `services/ubuntu/release.json`. OpenTofu owns
+  Incus resources on both. Do not manage the same resource through NixOS preseed,
+  the Ubuntu provisioner, and OpenTofu.
 - Hardware inventory, serials, disk identifiers, real hostnames/IPs, SSH identities,
   private host modules, tfvars, state and saved plans must never enter Git.
   Use an external private directory or ignored `private/`. Inspect proposed Git

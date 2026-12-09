@@ -1,0 +1,47 @@
+# Copy to private/ubuntu/<name>.toml (or another path outside the checkout) and chmod 600.
+# fleet refuses a settings file that is group- or world-readable, a symlink, or inside
+# the checkout outside private/. Hostnames, disk ids, keys, and tokens stay here.
+# Paths below are relative to this file.
+
+hostname = "host"
+admin_user = "operator"
+admin_keys_file = "admin.pub"
+
+# Identify the install disk. Set exactly one. There is no default disk.
+# On the current machine: lsblk -o NAME,SERIAL,SIZE,MODEL,TRAN
+disk_serial = "REPLACE_WITH_ID_SERIAL"
+# disk_path = "/dev/disk/by-id/nvme-REPLACE"
+# disk_id_path = "pci-REPLACE"
+
+# Optional. When set, autoinstall uses the lvm layout with LUKS. Without it,
+# the matched disk gets an unencrypted direct layout.
+# luks_passphrase_file = "luks-passphrase"
+
+# Optional. When set, this becomes the administrator's console password.
+# When omitted, the account password is random and unknown: SSH keys and
+# passwordless sudo work, and a local console login does not.
+# console_password_file = "console-password"
+
+# One-line Tailscale auth key. Prefer a short-lived key.
+# The autoinstall files contain this key. Delete them after the install.
+tailscale_auth_key_file = "tailscale-authkey"
+
+# Optional. Defaults are the factory repository and its default branch.
+# Pin factory_ref to a commit once that repository has the revision you want.
+# factory_url = "https://github.com/dpeckham/factory.git"
+# factory_ref = "main"
+
+# Exactly one credential. A read-only deploy key is preferred.
+#   umask 077
+#   ssh-keygen -t ed25519 -N "" -f factory-deploy-key -C "fleet factory read-only"
+# Add factory-deploy-key.pub on GitHub as a deploy key for that repository
+# with write access left off. The private key stays in this directory.
+factory_deploy_key = "factory-deploy-key"
+# A fine-grained personal access token is the alternative: Contents Read
+# on that one repository, one line in a mode-0600 file, nothing else.
+# factory_token_file = "factory-token"
+
+# locale = "en_US.UTF-8"
+# keyboard = "us"
+# timezone = "Etc/UTC"
+# management_interface = "tailscale0"

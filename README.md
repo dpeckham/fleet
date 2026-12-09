@@ -66,6 +66,28 @@ nix --extra-experimental-features 'nix-command flakes' \
   run github:dpeckham/fleet#bootstrap -- --dry-run
 ```
 
+## Ubuntu 26.04 host
+
+Ubuntu 26.04 LTS is an alternative to the NixOS host above. The NixOS bootstrap is
+unchanged. Docker Sandboxes need KVM on the host, and Docker supports them on
+Ubuntu 24.04 and newer; this repo pins the release in `services/ubuntu/release.json`.
+
+Private install settings (hostname, disk, SSH public keys, Tailscale auth key,
+factory credential) stay in a mode-0600 file under `private/` or outside the
+checkout. From a development checkout:
+
+```sh
+mise trust && mise run setup
+fleet ubuntu autoinstall --settings private/ubuntu/host.toml --media
+fleet host add server --backend incus --os ubuntu --ssh operator@host.example
+fleet ubuntu provision --settings private/ubuntu/host.toml --host server
+```
+
+The autoinstall command only writes files. Provisioning an installed host is
+rerunnable. It installs Incus, KVM, `docker-sbx`, Tailscale, and the factory
+checkout. It does not partition disks or apply OpenTofu. The wipe-and-rebuild
+steps, the factory credential, and the OpenSSH gap are in [the Ubuntu runbook](docs/ubuntu.md).
+
 ## Operator CLI and macOS VMs
 
 ```sh

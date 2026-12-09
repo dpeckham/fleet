@@ -11,6 +11,8 @@ from pathlib import Path
 import tomlkit
 
 BACKENDS = ("incus", "lima")
+# The first entry is the default for an inventory record that omits `os`.
+OS_BY_BACKEND = {"incus": ("nixos", "ubuntu"), "lima": ("macos",)}
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$")
 
 
@@ -41,11 +43,18 @@ class Host:
     port: int = 22
     identity: str = ""
     project: str = "fleet-services"
+    os: str = ""
 
     def __post_init__(self):
         check_name("host", self.name)
         if self.backend not in BACKENDS:
             raise FleetError("host backend must be incus or lima")
+        allowed = OS_BY_BACKEND[self.backend]
+        if not self.os:
+            self.os = allowed[0]
+        elif self.os not in allowed:
+            choices = " or ".join(allowed)
+            raise FleetError(f"host os {self.os!r} is not valid for the {self.backend} backend; expected {choices}")
         if (
             not self.address or self.address.startswith("-")
             or any(c.isspace() for c in self.address)

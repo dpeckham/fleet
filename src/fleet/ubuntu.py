@@ -172,20 +172,21 @@ def load_settings(path):
         module.validate_normalized(settings, load_policy())
     except module.ProvisionError as error:
         raise FleetError(str(error)) from error
-    usable = set(load_release()["openssh"]["signatures"])
-    for key in settings["admin_keys"]:
-        algorithm = key.split(" ", 1)[0]
-        if algorithm not in usable:
-            version = load_release()["openssh"]["version"]
-            raise FleetError(
-                f"{algorithm} is not usable with the pinned Ubuntu OpenSSH {version}; "
-                "use a key type listed in services/ubuntu/release.json"
-            )
     verify = module.verify_public_keys
     try:
         verify(settings["admin_keys"])
     except module.ProvisionError as error:
         raise FleetError(str(error)) from error
+    release = load_release()
+    implemented = set(release["openssh"]["signatures"])
+    if not any(key.split(" ", 1)[0] in implemented for key in settings["admin_keys"]):
+        version = release["openssh"]["version"]
+        names = " or ".join(release["openssh"]["signatures"])
+        raise FleetError(
+            f"Include an administrator key Ubuntu OpenSSH {version} can authenticate ({names}) "
+            "so the first login works. ssh-mldsa44-ed25519 remains accepted and is enabled "
+            "when this sshd advertises it."
+        )
     return settings
 
 
@@ -343,7 +344,12 @@ def build_autoinstall(settings, release, password_hash, firstboot):
             "ssh": {
                 "install-server": True,
                 "allow-pw": False,
-                "authorized-keys": list(settings["admin_keys"]),
+                # The installer sshd can only use algorithms this release implements.
+                # Other policy keys stay in the settings and are installed once sshd advertises them.
+                "authorized-keys": [
+                    key for key in settings["admin_keys"]
+                    if key.split(" ", 1)[0] in set(release["openssh"]["signatures"])
+                ],
             },
             "storage": {"layout": storage_layout(settings)},
             "packages": list(AUTOINSTALL_PACKAGES),

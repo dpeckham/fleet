@@ -20,10 +20,13 @@
   in its existing application repository. This repo deploys those applications.
 - Pin upstream source, provider versions and application images. No `curl | sh`,
   automatic upstream installers or moving `latest` images in active services.
-- Host SSH is non-root and public-key-only, with hybrid post-quantum key exchange
-  and no classical key-exchange fallback. Signatures are final `ssh-mldsa44-ed25519`
-  or, as an interim until Apple's OpenSSH supports it, `ssh-ed25519`;
-  `services/ssh/policy.json` is the single list. `ed25519-sk` is not accepted.
+- Host SSH is non-root and public-key-only. For now, user and host signatures
+  are `ssh-ed25519` and final `ssh-mldsa44-ed25519`. Both are accepted.
+  `ssh-ed25519` can be removed later, once every managed host and client has
+  OpenSSH 10.6p2 or newer. `services/ssh/policy.json` is the single list.
+  Key exchange prefers the hybrid post-quantum algorithms in that file where
+  the client and server support them. `ed25519-sk`, RSA, and ECDSA keys are
+  not accepted, and the policy does not enable weak ciphers or MACs.
 - Use mise for local development tooling; NixOS declares deployed OS packages.
 - Validate with `mise run test`, `mise run infra:validate`, and NixOS derivation
   evaluation on a Nix-capable machine.

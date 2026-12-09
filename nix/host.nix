@@ -55,10 +55,6 @@ in {
         message = "Supply real administrator public keys of type ${lib.concatStringsSep " or " signatureAlgorithms}; ed25519-sk, RSA and ECDSA keys are not accepted.";
       }
       {
-        assertion = lib.versionAtLeast config.services.openssh.package.version sshPolicy.hostMinimumVersion;
-        message = "The host SSH policy requires OpenSSH ${sshPolicy.hostMinimumVersion} or newer.";
-      }
-      {
         assertion = config.services.openssh.enable
           && config.services.openssh.settings.AuthenticationMethods == "publickey"
           && !config.services.openssh.settings.PasswordAuthentication
@@ -67,7 +63,7 @@ in {
           && config.services.openssh.settings.PubkeyAcceptedAlgorithms == signatureList
           && config.services.openssh.settings.HostKeyAlgorithms == signatureList
           && config.services.openssh.settings.KexAlgorithms == sshPolicy.kexAlgorithms;
-        message = "Host SSH must remain key-only and non-root, with policy signatures and no classical key exchange.";
+        message = "Host SSH must remain key-only and non-root, with the signature and key-exchange algorithms from the SSH policy.";
       }
     ];
     system.stateVersion = "26.05";

@@ -32,11 +32,31 @@ def key(signature, tmp_path):
     return generate(signature["keyType"], tmp_path / "ephemeral")
 
 
-def test_policy_prefers_post_quantum_signatures_and_has_no_classical_key_exchange():
-    assert ALGORITHMS[0] == "ssh-mldsa44-ed25519"
-    assert set(ALGORITHMS) == {"ssh-mldsa44-ed25519", "ssh-ed25519"}
-    assert POLICY["kexAlgorithms"]
-    assert all(name.startswith(("mlkem768", "sntrup761")) for name in POLICY["kexAlgorithms"])
+def test_policy_accepts_ed25519_and_mldsa_and_prefers_hybrid_key_exchange():
+    assert "hostMinimumVersion" not in POLICY
+    assert ALGORITHMS == ["ssh-mldsa44-ed25519", "ssh-ed25519"]
+    assert POLICY["kexAlgorithms"] == [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+    ]
+    blob = json.dumps(POLICY).lower()
+    for banned in ("ssh-rsa", "ssh-dss", "hmac-sha1", "hmac-md5", "arcfour", "3des", "diffie-hellman-group1"):
+        assert banned not in blob
+
+
+def test_docs_treat_ed25519_as_temporary_fleet_policy():
+    docs = [
+        ROOT / "docs/ssh.md", ROOT / "docs/ubuntu.md", ROOT / "README.md",
+        ROOT / "docs/architecture.md", ROOT / "docs/macos.md", ROOT / "AGENTS.md",
+    ]
+    text = "\n".join(path.read_text() for path in docs)
+    lowered = text.lower()
+    assert "no classical" not in lowered
+    assert "openssh gap" not in lowered
+    assert "hostminimumversion" not in lowered
+    assert "for now" in (ROOT / "docs/ssh.md").read_text().lower()
+    assert "ssh-ed25519" in text and "ssh-mldsa44-ed25519" in text
 
 
 def test_generated_policy_key_passes_bootstrap(signature, key):

@@ -41,10 +41,10 @@ Login with the [SSH policy](ssh.md), and verify the host identity out of band:
 fleet host add mac --backend lima --ssh operator@host.example
 ```
 
-Registration does not alter SSH or enroll the host in Tailscale. Apple-supplied
-SSH lacks final hybrid signatures, so a remote Mac is reached with Ed25519
-signatures over hybrid post-quantum key exchange. A server without such a key
-exchange fails closed instead of falling back to a classical one.
+Registration does not alter SSH or enroll the host in Tailscale. Apple's OpenSSH
+offers Ed25519 signatures and the hybrid key exchanges, and has no final ML-DSA
+signatures. A remote Mac is reached with Ed25519 over a hybrid key exchange from
+the policy. Verify that host key out of band before the first fleet command.
 
 Old `[repo.*]` inventory and agent-pool commands are intentionally unsupported.
 Keep a private backup and replace that configuration with `[host.*]` and `[vm.*]`

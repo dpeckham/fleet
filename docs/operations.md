@@ -58,8 +58,32 @@ terminals: treat it as a password and keep it out of recordings and logs. An
 unused link is reused until `--rotate` replaces it. List and revoke access with
 `fleet-orca cli pair devices` and `fleet-orca cli pair revoke <id>`.
 
-Agent CLIs are not installed or signed in by fleet. Whatever is added there runs
-with the `orca` user's permissions and the guest's network access.
+## Coding agents
+
+`services/orca/agents.toml` lists the agent CLIs every Orca guest provides, each
+pinned to a version. The guest reads it as mise's system configuration and installs
+the tools for the `orca` user when its session starts and after each update. Orca
+finds them through mise's shims.
+
+```sh
+sudo incus --project fleet-services exec orca -- fleet-orca agents
+```
+
+installs anything missing and lists what the user gets. To change a version, edit
+the file and update the guest. For Antigravity (`agy`), which has no package
+registry, take the version, URL and SHA-512 from the release manifest that Google's
+installer reads:
+
+```sh
+curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json
+```
+
+Fleet installs agents; it does not sign them in. Each agent is signed in once, by
+a person, in a terminal on the guest, and keeps its credentials in the `orca`
+user's home. An agent that updates itself moves past its pin until the next
+install. `mise use -g <agent>@<version>` in the guest overrides the pinned version
+for that user. Whatever runs there has the `orca` user's permissions and the
+guest's network access.
 
 ## Give the guest access to a repository
 
@@ -112,9 +136,10 @@ sudo fleet-orca-update --apply
 ```
 
 This copies the Nix closure through `incus exec`, sets the guest's NixOS system
-profile, activates it in place and restarts the Orca server. Open terminals
-belong to Orca's terminal daemon and survive that restart; repositories, pairings
-and agent sign-ins stay in the `orca` user's home.
+profile and activates it in place. It restarts the Orca server only when the
+server's own definition changed, and installs any newly declared agents. Open
+terminals belong to Orca's terminal daemon and survive a server restart;
+repositories, pairings and agent sign-ins stay in the `orca` user's home.
 Image changes do not trigger replacement of the VM in OpenTofu; the stored image
 is only for future installations. Changes to CPU/memory/disk/network go through
 an OpenTofu plan; some changes require a maintenance restart.

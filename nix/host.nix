@@ -27,9 +27,10 @@ let
         incus exec orca -- nix-store --import >/dev/null
       incus exec orca -- nix-env --profile /nix/var/nix/profiles/system --set ${guestSystem}
       incus exec orca -- ${guestSystem}/bin/switch-to-configuration switch
-      # NixOS does not restart services in a user's session. Open terminals stay
-      # with Orca's terminal daemon and survive this.
-      incus exec orca -- fleet-orca restart
+      # NixOS does not restart services in a user's session; the guest's helper
+      # restarts the Orca server if its definition changed and installs any newly
+      # declared agents. Open terminals stay with Orca's terminal daemon.
+      incus exec orca -- fleet-orca reconcile
       incus exec orca -- fleet-orca check
     '';
   };

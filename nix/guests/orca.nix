@@ -21,7 +21,7 @@ let
   # administration arrives as root through incus exec, with a bare environment.
   manage = pkgs.writeShellApplication {
     name = "fleet-orca";
-    runtimeInputs = [ pkgs.coreutils pkgs.util-linux pkgs.systemd pkgs.bashInteractive ];
+    runtimeInputs = [ pkgs.coreutils pkgs.gnused pkgs.util-linux pkgs.systemd pkgs.bashInteractive ];
     text = ''
       [ "$(id -u)" = 0 ] || { echo "Run as root." >&2; exit 1; }
       cd ${config.users.users.orca.home}
@@ -43,12 +43,29 @@ let
           "''${session[@]}" systemctl --user daemon-reload
           "''${session[@]}" systemctl --user restart orca-serve.service
           ;;
+        # After a system update. NixOS does not restart services in a user's
+        # session, and most updates do not touch the server: restart it only when
+        # its definition changed, so clients are not disconnected for nothing.
+        reconcile)
+          "''${session[@]}" systemctl --user daemon-reload
+          pid=$("''${session[@]}" systemctl --user show --property MainPID --value orca-serve.service)
+          running=
+          if [ "$pid" != 0 ] && [ -r "/proc/$pid/environ" ]; then
+            running=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^FLEET_ORCA_SERVE=//p')
+          fi
+          if [ "$running" != "${serve}" ]; then
+            "''${session[@]}" systemctl --user restart orca-serve.service
+          fi
+          "''${session[@]}" systemctl --user restart --no-block orca-agents.service
+          ;;
+        # Install the declared agents now and show what this user gets.
+        agents) exec "''${session[@]}" bash -lc "cd && mise install && mise ls --current" ;;
         # Login shells, so both see the PATH and loader settings the server has.
         cli) shift; exec "''${session[@]}" bash -lc "exec orca-ide \"\$@\"" orca-ide "$@" ;;
         shell) exec "''${session[@]}" bash -l ;;
         # Prints the public key to register on GitHub; the private key stays here.
         deploy-key) shift; exec "''${session[@]}" ${deployKey}/bin/fleet-orca-deploy-key "$@" ;;
-        *) echo "Usage: fleet-orca {check|restart|shell|deploy-key <owner>/<repository>|cli <orca-ide arguments>}" >&2; exit 1 ;;
+        *) echo "Usage: fleet-orca {check|restart|reconcile|agents|shell|deploy-key <owner>/<repository>|cli <orca-ide arguments>}" >&2; exit 1 ;;
       esac
     '';
   };
@@ -100,6 +117,8 @@ in {
   # On NixOS mise compiles Node and Python from source unless told otherwise,
   # because prebuilt binaries normally cannot run. Here nix-ld runs them.
   environment.variables.MISE_ALL_COMPILE = "false";
+  # The coding agents this guest provides, as mise's system configuration.
+  environment.etc."mise/config.toml".source = ../../services/orca/agents.toml;
 
   # Orca's own `serve service install` unit, declared instead of generated.
   systemd.user.services.orca-serve = {
@@ -110,7 +129,11 @@ in {
       StartLimitIntervalSec = 900;
       StartLimitBurst = 5;
     };
-    environment.ORCA_TELEMETRY_DISABLED = "1";
+    environment = {
+      ORCA_TELEMETRY_DISABLED = "1";
+      # Identifies this definition to `fleet-orca reconcile`.
+      FLEET_ORCA_SERVE = "${serve}";
+    };
     serviceConfig = {
       # A login shell, so terminals and agents see the same PATH the user does.
       ExecStart = "${pkgs.runtimeShell} -lc 'exec ${serve}'";
@@ -120,6 +143,26 @@ in {
       # Terminals belong to Orca's terminal daemon and outlive a server restart.
       KillMode = "process";
       TasksMax = "infinity";
+    };
+  };
+
+  # Installs what services/orca/agents.toml declares, for the orca user, when the
+  # session starts and after each system update.
+  systemd.user.services.orca-agents = {
+    description = "Install the coding agents declared for this guest";
+    wantedBy = [ "default.target" ];
+    unitConfig = {
+      ConditionUser = "orca";
+      StartLimitIntervalSec = 900;
+      StartLimitBurst = 10;
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.runtimeShell} -lc 'cd && exec mise install'";
+      # The network may not be up yet when the session starts.
+      Restart = "on-failure";
+      RestartSec = 30;
+      TimeoutStartSec = "20min";
     };
   };
 }

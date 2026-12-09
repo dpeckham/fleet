@@ -122,6 +122,31 @@ def test_orca_guest_makes_mise_tools_visible_outside_interactive_shells():
     assert 'environment.variables.MISE_ALL_COMPILE = "false";' in guest
 
 
+def test_every_coding_agent_is_pinned_and_downloads_are_checksummed():
+    import tomllib
+    tools = tomllib.loads((ROOT / "services/orca/agents.toml").read_text())["tools"]
+    assert {"claude", "codex", "opencode", "pi", "http:agy"} <= set(tools)
+    for name, request in tools.items():
+        version = request if isinstance(request, str) else request["version"]
+        assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{name} must name an exact version, not {version!r}"
+        if name.startswith("http:"):
+            # A direct download has no registry behind it: the digest is the only check.
+            for platform in request["platforms"].values():
+                assert platform["url"].startswith("https://") and version in platform["url"]
+                assert re.fullmatch(r"sha512:[0-9a-f]{128}|sha256:[0-9a-f]{64}", platform["checksum"])
+
+
+def test_orca_guest_installs_the_declared_agents_without_bouncing_the_server():
+    guest = (ROOT / "nix/guests/orca.nix").read_text()
+    assert 'environment.etc."mise/config.toml".source = ../../services/orca/agents.toml;' in guest
+    assert "systemd.user.services.orca-agents" in guest
+    # An update restarts the Orca server only when its own definition changed.
+    assert 'FLEET_ORCA_SERVE = "${serve}";' in guest
+    assert 'if [ "$running" != "${serve}" ]; then' in guest
+    assert "incus exec orca -- fleet-orca reconcile" in (ROOT / "nix/host.nix").read_text()
+    assert "fleet-orca restart" not in (ROOT / "nix/host.nix").read_text()
+
+
 def test_orca_terminal_cap_follows_the_guest_size_not_a_fixed_number():
     guest = (ROOT / "nix/guests/orca.nix").read_text()
     # VM sizing is a private setting; a fixed cap here would silently disagree with it.

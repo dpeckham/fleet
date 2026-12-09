@@ -1,0 +1,23 @@
+# Coding agents that every Orca guest provides. mise installs them for the orca
+# user. Versions are pinned: change them here, then update the guest.
+#
+# The guest reads this file as mise's system configuration, which has the lowest
+# precedence, so `mise use -g <agent>@<version>` in the guest overrides an entry
+# for that user without touching this file.
+
+[tools]
+claude = "2.1.340"
+codex = "0.174.0"
+opencode = "2.4.6"
+pi = "1.8.0"
+
+# Google distributes the Antigravity CLI (`agy`) only through an installer script,
+# https://antigravity.google/cli/install.sh. This is the archive and SHA-512 that
+# the script's release manifest names for this version; the archive holds one
+# executable, `antigravity`, which the installer also places as `agy`.
+[tools."http:agy"]
+version = "1.5.26"
+rename_exe = "agy"
+
+[tools."http:agy".platforms]
+linux-x64 = { url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.26-5842117080252416/linux-x64/cli_linux_x64.tar.gz", checksum = "sha512:329e6075826b130477140cc53d19c51dc92336d417283902d33414a0bef4e3fbc9c504c93d8c3174ed5e2449d9378edffefbaeaca0c0a1c40a4b2fb74fb7fe81" }

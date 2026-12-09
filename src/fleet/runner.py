@@ -29,15 +29,17 @@ def client_algorithms(binary):
     """Narrow the policy to what this client implements: (signatures, key exchanges).
 
     OpenSSH refuses an option that names an algorithm it does not know, so each
-    value is the policy's list, in policy order, without the client's gaps.
-    Apple's client has the hybrid key exchanges but not final ML-DSA signatures.
+    value is the policy's list, in policy order, without algorithms this client
+    does not implement. ssh-mldsa44-ed25519 stays first, so a client that has it
+    still prefers it. ssh-ed25519 is the signature an older client can use.
+    Key exchange keeps the policy order, which prefers the hybrid algorithms.
     """
     policy = ssh_policy()
     keys, exchanges = client_supports(binary, "key"), client_supports(binary, "kex")
     signatures = [entry["algorithm"] for entry in policy["signatures"] if entry["algorithm"] in keys]
     kex = [name for name in policy["kexAlgorithms"] if name in exchanges]
     if not kex:
-        raise FleetError("SSH client lacks hybrid post-quantum key exchange; use mise's OpenSSH")
+        raise FleetError("SSH client lacks every key-exchange algorithm in the SSH policy; use mise's OpenSSH")
     if not signatures:
         raise FleetError("SSH client lacks every signature algorithm in the SSH policy; use mise's OpenSSH")
     return ",".join(signatures), ",".join(kex)

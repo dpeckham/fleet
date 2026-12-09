@@ -262,12 +262,10 @@ def validate_release(release):
         raise ProvisionError("tailscale key URL must use the Ubuntu codename")
     if "latest" in json.dumps(release).lower():
         raise ProvisionError("release.json must not use a latest channel")
-    missing = [name for name in ("ssh-ed25519",) if name not in openssh["signatures"]]
-    if missing:
+    if "ssh-ed25519" not in openssh["signatures"]:
         raise ProvisionError("openssh signatures must include ssh-ed25519")
-    policy_gap = [name for name in openssh["signatures"]]
-    if "ssh-mldsa44-ed25519" not in policy_gap and not openssh.get("gap"):
-        raise ProvisionError("document the OpenSSH gap while ML-DSA is absent")
+    if any(not isinstance(name, str) or not name.startswith("ssh-") for name in openssh["signatures"]):
+        raise ProvisionError("openssh signatures must be SSH public-key algorithms")
     return release
 
 
@@ -416,8 +414,7 @@ def intersect_algorithms(policy, supported_kex, supported_keys):
     kex = [name for name in policy["kexAlgorithms"] if name in supported_kex]
     if not signatures or not kex:
         raise ProvisionError(
-            "this sshd supports none of the policy's hybrid key exchanges or signature algorithms; "
-            "refusing to enable a classical fallback"
+            "this sshd supports none of the signature or key-exchange algorithms in the SSH policy"
         )
     return signatures, kex
 
@@ -772,19 +769,18 @@ def configure_ssh(settings, policy, release, paths):
     version = run(["sshd", "-V"], capture=True, allowed=(0, 1))
     advertised = (version.stderr or "") + (version.stdout or "")
     found = re.search(r"OpenSSH_(\d+\.\d+p\d+)", advertised)
-    minimum = policy.get("hostMinimumVersion", "")
-    if found and minimum and found.group(1) != release["openssh"]["version"]:
-        print(f"OpenSSH is {found.group(1)}; release.json expected {release['openssh']['version']}.")
-    if found and minimum and _older(found.group(1), minimum):
-        print(release["openssh"].get("gap") or f"OpenSSH is older than the policy minimum {minimum}.")
+    pinned = release["openssh"]["version"]
+    if found and found.group(1) != pinned:
+        print(f"OpenSSH is {found.group(1)}; release.json expected {pinned}.")
     supported_kex = set(command_output(["sshd", "-Q", "kex"])[1].split())
     supported_keys = set(command_output(["sshd", "-Q", "key"])[1].split())
     signatures, kex = intersect_algorithms(policy, supported_kex, supported_keys)
     missing = [entry["algorithm"] for entry in policy["signatures"] if entry["algorithm"] not in signatures]
     if missing:
-        print("This sshd does not implement: " + ", ".join(missing) + ".")
-        if release["openssh"].get("gap"):
-            print(release["openssh"]["gap"])
+        print(
+            "This sshd does not implement: " + ", ".join(missing) + ". "
+            "Those algorithms stay in the policy and are enabled when sshd advertises them."
+        )
     kept, skipped = usable_admin_keys(settings["admin_keys"], signatures)
     if skipped:
         print("Skipping administrator keys this sshd cannot use: " + ", ".join(skipped) + ".")
@@ -805,16 +801,6 @@ def configure_ssh(settings, policy, release, paths):
         host_key_paths=host_keys, authorized_keys_dir=paths.authorized_keys_dir,
     )
     install_sshd(paths, config)
-
-
-def _older(found, minimum):
-    def parts(value):
-        match = re.fullmatch(r"(\d+)\.(\d+)p(\d+)", value)
-        if not match:
-            return (0, 0, 0)
-        return tuple(int(item) for item in match.groups())
-
-    return parts(found) < parts(minimum)
 
 
 def provision(settings, release, policy, known_hosts, *, paths=None, machine=None, os_release=None, kvm_device=None):

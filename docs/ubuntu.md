@@ -8,10 +8,10 @@ modules, and OpenTofu Incus resources are unchanged.
 
 The release pin is [`services/ubuntu/release.json`](../services/ubuntu/release.json):
 Ubuntu version and codename, the live-server ISO URL and SHA-256, apt
-repository suites, the OpenSSH gap, package names, and the OpenTofu `.deb`
+repository suites, the OpenSSH version, package names, and the OpenTofu `.deb`
 checksum. The provisioner and the autoinstall renderer read that file. To move
 to another Ubuntu LTS, edit the pin (version, codename, ISO, both apt suites,
-Tailscale key URL, architecture, and the OpenSSH note) and rerun `mise run test`.
+Tailscale key URL, architecture, and the OpenSSH version) and rerun `mise run test`.
 Do not scatter those values through the scripts.
 
 ## Why a Python provisioner
@@ -93,8 +93,10 @@ erases the disk it is pointed at. It does not migrate NixOS state.
    and copy the install disk's serial into `disk_serial`. Confirm the serial.
    A wrong value makes the installer fail closed rather than pick another disk,
    but only if the selector matches nothing.
-3. Create the administrator Ed25519 public key and the factory credential as
-   above. Create a short-lived Tailscale auth key and store it in the auth-key
+3. Create the administrator public key and the factory credential as above.
+   For now either `ssh-ed25519` or final `ssh-mldsa44-ed25519` is accepted.
+   This Ubuntu OpenSSH logs in with `ssh-ed25519`, so include an `ssh-ed25519` key.
+   Create a short-lived Tailscale auth key and store it in the auth-key
    file. Tailscale SSH is forced off so it cannot bypass the OpenSSH policy.
 4. Generate the installer files:
 
@@ -188,8 +190,8 @@ plan. It does not contact a host.
   command line. `--ssh=false` is always set.
 - OpenTofu at the version in the release pin (the same version `mise.toml`
   pins), downloaded over HTTPS and checked against the pinned SHA-256.
-- OpenSSH, as close to [the SSH policy](ssh.md) as this `sshd` allows. See the
-  gap below.
+- OpenSSH, as the intersection of [the SSH policy](ssh.md) with what this
+  `sshd` implements. See below.
 - The factory checkout and `scripts/install.sh`.
 - An nftables table that drops new TCP/22 except on the management interface
   (default `tailscale0`). It does not flush other tables, so Incus can keep its
@@ -201,16 +203,28 @@ State that is not the factory checkout lives under `/var/lib/fleet/private`
 Do not point both at one shared directory across operating systems; a wipe
 creates it anew.
 
-## OpenSSH gap
+## OpenSSH on this release
 
-Details are in [SSH policy](ssh.md). Short version: Ubuntu 26.04's OpenSSH
-10.2p1 has no `ssh-mldsa44-ed25519`. Administrator keys for this path are
-`ssh-ed25519`. The provisioner refuses to write an sshd config that would fall
-back to a classical key exchange. Between the end of autoinstall and the end of
-the first provision, sshd is still the distro binary: passwords are already
-off, and classical key exchange is still offered. Fleet's own client never
-offers a classical key exchange. Run provision before treating the host as
-ready.
+Details are in [SSH policy](ssh.md). Ubuntu 26.04's OpenSSH 10.2p1 implements
+`ssh-ed25519` and the hybrid key exchanges in the fleet policy. It does not
+implement final `ssh-mldsa44-ed25519`. For now both signature algorithms are
+accepted on this path, the same as on NixOS and macOS. `ssh-mldsa44-ed25519`
+can be required again later by removing `ssh-ed25519` from
+`services/ssh/policy.json`, once every managed host and client has OpenSSH
+10.6p2 or newer.
+
+The first login needs a key this sshd implements, which today is `ssh-ed25519`.
+An `ssh-mldsa44-ed25519` public key may be in the same settings file. Autoinstall
+installs the keys in `openssh.signatures`. Provisioning asks `sshd -Q` and enables the
+intersection with the policy: hybrid key exchange this binary advertises, and
+the signature algorithms it advertises. RSA and DSA signatures are not in the
+policy. When a later OpenSSH advertises `ssh-mldsa44-ed25519`, the
+next provision starts using it. Add that name to `openssh.signatures` in
+`services/ubuntu/release.json` so the installer can use it too.
+
+Between the end of autoinstall and the end of the first provision, sshd is still
+the distro binary and passwords are already off. Run provision before treating
+the host as ready.
 
 ## Again later
 

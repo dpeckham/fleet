@@ -39,12 +39,16 @@ def completed(stdout="", stderr="", code=0):
     return SimpleNamespace(returncode=code, stdout=stdout, stderr=stderr)
 
 
-def generate_ed25519(path):
+def generate_key(path, key_type):
     subprocess.run(
-        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)],
+        ["ssh-keygen", "-q", "-t", key_type, "-N", "", "-f", str(path)],
         check=True, capture_output=True,
     )
     return path.with_suffix(".pub").read_text().strip()
+
+
+def generate_ed25519(path):
+    return generate_key(path, "ed25519")
 
 
 def secret(path, content):
@@ -87,11 +91,12 @@ def test_release_pin_is_ubuntu_2604_and_matches_mise():
     for relative in ("docs/ubuntu.md", "README.md", "docs/ssh.md", "docs/architecture.md", "docs/operations.md"):
         assert f"Ubuntu {RELEASE['version']}" in (ROOT / relative).read_text()
     signatures = set(RELEASE["openssh"]["signatures"])
-    policy = {entry["algorithm"] for entry in POLICY["signatures"]}
-    assert signatures <= policy
+    policy = [entry["algorithm"] for entry in POLICY["signatures"]]
+    assert signatures <= set(policy)
     assert "ssh-ed25519" in signatures
-    if "ssh-mldsa44-ed25519" not in signatures:
-        assert RELEASE["openssh"]["gap"]
+    assert "gap" not in RELEASE["openssh"]
+    assert "hostMinimumVersion" not in POLICY
+    assert policy == ["ssh-mldsa44-ed25519", "ssh-ed25519"]
 
 
 def test_release_suites_follow_the_codename():
@@ -154,9 +159,22 @@ def test_settings_require_one_disk_and_one_credential(settings_path):
         load_settings(settings_path)
 
 
-def test_mldsa_key_is_refused_for_this_openssh(settings_path):
-    secret(settings_path.parent / "admin.pub", "ssh-mldsa44-ed25519 AAAA not-usable-here\n")
-    with pytest.raises(FleetError, match="not usable"):
+def test_mldsa_key_is_accepted_when_ed25519_can_log_in(settings_path, tmp_path):
+    ed25519 = (settings_path.parent / "admin.pub").read_text().strip()
+    mldsa = generate_key(tmp_path / "mldsa", "mldsa44-ed25519")
+    secret(settings_path.parent / "admin.pub", ed25519 + "\n" + mldsa + "\n")
+    loaded = load_settings(settings_path)
+    assert [key.split()[0] for key in loaded["admin_keys"]] == ["ssh-ed25519", "ssh-mldsa44-ed25519"]
+    output = write_autoinstall(loaded, RELEASE, tmp_path / "media", settings_path=settings_path)
+    document = json.loads((output / "user-data").read_text().removeprefix("#cloud-config\n"))
+    authorized = document["autoinstall"]["ssh"]["authorized-keys"]
+    assert authorized == [ed25519]
+    assert "ssh-mldsa44-ed25519" not in "\n".join(authorized)
+
+
+def test_mldsa_only_settings_need_a_key_this_openssh_implements(settings_path, tmp_path):
+    secret(settings_path.parent / "admin.pub", generate_key(tmp_path / "mldsa", "mldsa44-ed25519") + "\n")
+    with pytest.raises(FleetError, match="first login"):
         load_settings(settings_path)
 
 
@@ -307,8 +325,8 @@ def test_provision_plan_does_not_apply_tofu():
         assert banned not in source
 
 
-def test_algorithm_intersection_refuses_classical_only():
-    with pytest.raises(PROVISION.ProvisionError, match="classical"):
+def test_algorithm_intersection_stays_inside_the_policy():
+    with pytest.raises(PROVISION.ProvisionError, match="SSH policy"):
         PROVISION.intersect_algorithms(POLICY, {"curve25519-sha256"}, {"ssh-ed25519"})
     signatures, kex = PROVISION.intersect_algorithms(
         POLICY,
@@ -317,7 +335,15 @@ def test_algorithm_intersection_refuses_classical_only():
     )
     assert signatures == ["ssh-ed25519"]
     assert "curve25519-sha256" not in kex
+    assert "ssh-rsa" not in signatures
     assert kex[0] == POLICY["kexAlgorithms"][0]
+    both, hybrid = PROVISION.intersect_algorithms(
+        POLICY,
+        set(POLICY["kexAlgorithms"]),
+        {"ssh-ed25519", "ssh-mldsa44-ed25519", "ssh-rsa"},
+    )
+    assert both == ["ssh-mldsa44-ed25519", "ssh-ed25519"]
+    assert hybrid == POLICY["kexAlgorithms"]
 
 
 def test_sshd_config_matches_the_intersection(tmp_path):

@@ -1,5 +1,4 @@
 {
-  "hostMinimumVersion": "10.6p2",
   "signatures": [
     { "algorithm": "ssh-mldsa44-ed25519", "keyType": "mldsa44-ed25519" },
     { "algorithm": "ssh-ed25519", "keyType": "ed25519" }

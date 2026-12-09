@@ -7,6 +7,8 @@ lima = "2.2.1"
 opentofu = "1.13.11"
 shellcheck = "0.11.0"
 "conda:openssh" = "10.6p2"
+# 1Password CLI: fleet stores the secrets it creates in a vault, not on disk.
+op = "2.43.0"
 
 [env]
 _.path = ["bin"]

@@ -82,6 +82,17 @@ command again prints the same key; it does not create another.
 
 ## Rebuild the host
 
+Before a disk replace or an OS reinstall, from a machine that can reach this host:
+
+```sh
+fleet deprovision <host>
+```
+
+Continue only when it prints `Clean to proceed.` The check is read-only. It is
+step 1 of the [Ubuntu wipe-and-rebuild runbook](ubuntu.md). An in-place
+`nixos-rebuild switch` does not wipe repositories; run the same check before
+any rebuild that replaces a disk.
+
 From `/var/lib/fleet/current`, after reviewing the configuration and private hardware module:
 
 ```sh
@@ -96,7 +107,9 @@ or closures to a public cache.
 
 ## Replace the NixOS host with Ubuntu
 
-Take the backups in this document first. A wipe destroys the NixOS system, the
+Take the backups in this document first, then run `fleet deprovision <host>`
+as step 1 of the [Ubuntu runbook](ubuntu.md). Proceed only when it prints
+`Clean to proceed.` A wipe destroys the NixOS system, the
 Incus guest, and anything that exists only on that disk. The rebuild is a
 different OS path: autoinstall from a pinned Ubuntu 26.04 ISO, then
 `fleet ubuntu provision`. Commands in the NixOS sections above do not apply to

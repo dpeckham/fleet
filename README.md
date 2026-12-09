@@ -85,8 +85,11 @@ fleet ubuntu provision --settings private/ubuntu/host.toml --host server
 
 The autoinstall command only writes files. Provisioning an installed host is
 rerunnable. It installs Incus, KVM, `docker-sbx`, Tailscale, and the factory
-checkout. It does not partition disks or apply OpenTofu. The wipe-and-rebuild
-steps, the factory credential, and the OpenSSH gap are in [the Ubuntu runbook](docs/ubuntu.md).
+checkout. It does not partition disks or apply OpenTofu. Before a wipe,
+`fleet deprovision <host>` is the read-only check that uncommitted work is not
+left only on that machine. The runbook starts with it. The rest of the
+wipe-and-rebuild steps, the factory credential, and the OpenSSH gap are in
+[the Ubuntu runbook](docs/ubuntu.md).
 
 ## Operator CLI and macOS VMs
 
@@ -106,9 +109,14 @@ fleet host add mac --backend lima
 fleet vm add service --host mac
 fleet vm create service
 fleet status
+fleet deprovision server
 fleet vm shell service
 fleet vm stop service
 ```
+
+`fleet deprovision <host>` reads git repositories on that host and, unless
+`--no-incus` is set, in running Incus instances. It exits 0 only when it prints
+`Clean to proceed.`
 
 Host registration changes only inventory. Lima VMs have no host mounts, forwarded
 SSH agent, repository checkout, or implicit agent installation. Remote access

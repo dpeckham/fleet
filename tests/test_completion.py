@@ -64,6 +64,8 @@ CASES = [
     ("fleet vm stop \t", ["service"]),
     ("fleet vm create se\t", ["service"]),
     ("fleet vm add app --host \t", ["mac1", "box1"]),
+    ("fleet dep\t", ["deprovision"]),
+    ("fleet deprovision \t", ["box1", "mac1"]),
 ]
 
 

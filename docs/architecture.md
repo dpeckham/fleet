@@ -81,10 +81,12 @@ the checkout. See [the Ubuntu runbook](ubuntu.md).
 - Incus is root-equivalent infrastructure authority. No application guest gets
   its socket, client keys or host filesystem mounts.
 - Guest administration uses `incus exec`; guest SSH is disabled.
-- Host SSH accepts only the declared non-root administrator and hybrid
-  post-quantum key exchange. Authentication and host signatures are final hybrid
-  ML-DSA/Ed25519 or, as an interim for Apple's OpenSSH, Ed25519. Password
-  authentication and classical key exchange are disabled.
+- Host SSH accepts only the declared non-root administrator and public-key
+  authentication. For now, authentication and host signatures are final hybrid
+  ML-DSA/Ed25519 and Ed25519. Key exchange prefers the hybrid algorithms in
+  `services/ssh/policy.json` where the client and server support them. Password
+  authentication is disabled. Ed25519 can leave the policy again once every
+  managed host and client has OpenSSH 10.6p2 or newer.
 - Orca does not sandbox what it runs: terminals and agents have the `orca`
   user's full permissions, and a paired client can open terminals. The VM is the
   boundary. That user has no sudo and no route to root.

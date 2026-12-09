@@ -161,7 +161,7 @@ HYBRID_KEX = ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x2551
 CLASSICAL_KEX = ["curve25519-sha256", "ecdh-sha2-nistp256"]
 
 
-def test_ssh_disallows_fallback_and_agent_forwarding(monkeypatch):
+def test_ssh_pins_policy_algorithms_and_disables_agent_forwarding(monkeypatch):
     monkeypatch.setattr(runner, "client_algorithms", lambda binary: (
         "ssh-mldsa44-ed25519,ssh-ed25519", "mlkem768x25519-sha256",
     ))
@@ -206,9 +206,9 @@ def test_client_is_never_offered_an_algorithm_it_does_not_know(ssh_client):
     assert runner.client_algorithms(binary) == ("ssh-ed25519", "sntrup761x25519-sha512@openssh.com")
 
 
-def test_client_without_hybrid_key_exchange_is_rejected(ssh_client):
+def test_client_without_a_policy_key_exchange_is_rejected(ssh_client):
     binary = ssh_client(key=["ssh-ed25519", "ssh-mldsa44-ed25519"], kex=CLASSICAL_KEX)
-    with pytest.raises(FleetError, match="lacks hybrid post-quantum key exchange"):
+    with pytest.raises(FleetError, match="lacks every key-exchange algorithm"):
         runner.client_algorithms(binary)
 
 

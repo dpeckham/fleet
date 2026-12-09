@@ -141,6 +141,18 @@ def test_orca_vm_gets_only_a_root_disk_and_a_private_nic():
     assert not re.search(r"^\s*source\s*=", profile, re.MULTILINE)
 
 
+def test_host_ssh_follows_policy_signatures_without_a_version_floor():
+    host = (ROOT / "nix/host.nix").read_text()
+    policy = json.loads((ROOT / "services/ssh/policy.json").read_text())
+    assert "hostMinimumVersion" not in policy
+    assert "hostMinimumVersion" not in host
+    assert "sshPolicy.signatures" in host
+    assert [entry["algorithm"] for entry in policy["signatures"]] == [
+        "ssh-mldsa44-ed25519", "ssh-ed25519",
+    ]
+    assert "no classical" not in host.lower()
+
+
 def test_existing_mac_backend_is_preserved():
     assert (ROOT / "infra/lima/service.yaml").exists()
     assert "lima" in BACKENDS

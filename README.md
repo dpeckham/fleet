@@ -43,9 +43,11 @@ Bootstrap handles hardware discovery, private machine configuration, host
 activation, Orca image build, OpenTofu provisioning, Tailscale enrollment and a
 server check. It reuses your installed admin account and SSH authorized keys when
 possible; otherwise it asks for the username and a pasted public key or key file.
-The key must be `ssh-ed25519`, or final `ssh-mldsa44-ed25519` generated with
-OpenSSH 10.6p2+. `ed25519-sk`, RSA and ECDSA keys are not accepted; experimental
-`ssh-mldsa44-ed25519@openssh.com` keys are incompatible. See [SSH setup](docs/ssh.md).
+For now the key must be `ssh-ed25519`, or final `ssh-mldsa44-ed25519` generated
+with OpenSSH 10.6p2+. Both are accepted. `ed25519-sk`, RSA and ECDSA keys are
+not accepted; experimental `ssh-mldsa44-ed25519@openssh.com` keys are
+incompatible. See [SSH setup](docs/ssh.md). `ssh-ed25519` can be required away
+again once every managed host and client has OpenSSH 10.6p2 or newer.
 
 **One command does not mean silent authorization.** Review the host activation
 and infrastructure plan before approving. Complete the host and guest Tailscale

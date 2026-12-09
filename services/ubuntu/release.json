@@ -10,8 +10,7 @@
   },
   "openssh": {
     "version": "10.2p1",
-    "signatures": ["ssh-ed25519"],
-    "gap": "Ubuntu 26.04 ships OpenSSH 10.2p1. It has no ssh-mldsa44-ed25519, which NixOS hosts require via OpenSSH 10.6p2. The provisioner enables only the policy algorithms this sshd advertises and never adds a classical key exchange."
+    "signatures": ["ssh-ed25519"]
   },
   "packages": {
     "base": [

@@ -189,9 +189,9 @@ it prints `Clean to proceed.`
 10. Sign in to Docker as the administrator with `sbx login`. Fleet does not do
     that. Apply Incus resources with OpenTofu only after you have reviewed a
     plan; nothing in this run applies one.
-11. Delete the autoinstall directory and the seed USB. They contain the
-    Tailscale auth key. Revoke a reusable auth key once the node is on the
-    tailnet. Installer and cloud-init logs on the host may also have copied
+11. Delete the autoinstall directory, the seed USB, and the auth-key file.
+    They contain the Tailscale auth key. Revoke a reusable auth key once the
+    node is on the tailnet. Later provision runs do not need the key. Installer and cloud-init logs on the host may also have copied
     `user-data`; treat those logs as credentials.
 
 To provision from the console instead of SSH, write a bundle and carry it
@@ -275,6 +275,12 @@ fleet ubuntu provision --settings private/ubuntu/host.toml --host server
 That upgrades the named packages to the current repository candidates, rewrites
 sshd policy from a fresh `sshd -Q` intersection, checks out the factory ref,
 and runs `scripts/install.sh` again. It does not reformat the disk.
+
+The Tailscale auth key is used once, to join the tailnet. Provisioning a host
+that is already on the tailnet does not need it: the key file can be gone, and
+`tailscale_auth_key_file` can be left in the settings or removed. If the host
+is not connected and there is no key, the run stops before it restricts SSH
+and says so. Building install media always needs the key.
 
 ## Validation
 

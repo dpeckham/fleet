@@ -586,6 +586,11 @@ def tailscale_up_invocation(settings):
 def ensure_tailscale_up(settings):
     if tailscale_backend() == "Running":
         return
+    if not settings.get("tailscale_auth_key"):
+        raise ProvisionError(
+            "Tailscale is not connected and the settings carry no auth key. Create a key, save it "
+            "in the file that tailscale_auth_key_file names, and provision again."
+        )
     env = base_env()
     env["TS_AUTHKEY"] = settings["tailscale_auth_key"]
     run(tailscale_up_invocation(settings), env=env)
@@ -731,8 +736,11 @@ def validate_normalized(settings, policy):
         raise ProvisionError("disk must set exactly one of serial, path, or id_path")
     if not DISK_VALUE_RE.fullmatch(next(iter(disk.values()))):
         raise ProvisionError("disk selector contains unsupported characters")
+    # None: the host is expected to be on the tailnet already. See ensure_tailscale_up.
     auth = settings.get("tailscale_auth_key")
-    if not isinstance(auth, str) or not auth.startswith("tskey-") or any(c.isspace() for c in auth) or len(auth) > 300:
+    if auth is not None and (
+        not isinstance(auth, str) or not auth.startswith("tskey-") or any(c.isspace() for c in auth) or len(auth) > 300
+    ):
         raise ProvisionError("tailscale auth key must be a single tskey- line")
     interface = settings.get("management_interface", "tailscale0")
     if not INTERFACE_RE.fullmatch(interface):

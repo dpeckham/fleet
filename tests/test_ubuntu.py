@@ -570,3 +570,70 @@ def test_wrong_os_is_not_provisioned(tmp_path, monkeypatch):
     text = 'ID=nixos\nVERSION_ID="26.05"\nVERSION_CODENAME=nixos\n'
     with pytest.raises(PROVISION.ProvisionError, match="NixOS"):
         PROVISION.check_platform("x86_64", text, RELEASE, tmp_path / "kvm")
+
+
+# ---- provisioning again, after the Tailscale auth key was deleted ----------------------------
+
+def without_key_setting(settings_path):
+    document = tomlkit.parse(settings_path.read_text())
+    del document["tailscale_auth_key_file"]
+    secret(settings_path, tomlkit.dumps(document))
+
+
+def test_provisioning_again_does_not_need_the_deleted_tailscale_key(settings_path):
+    """The runbook has the key deleted after the install. Provisioning again must still load."""
+    (settings_path.parent / "tailscale-authkey").unlink()
+    assert load_settings(settings_path, tailscale_key_required=False)["tailscale_auth_key"] is None
+    without_key_setting(settings_path)
+    assert load_settings(settings_path, tailscale_key_required=False)["tailscale_auth_key"] is None
+
+
+def test_install_media_still_requires_the_tailscale_key(settings_path, tmp_path):
+    key = settings_path.parent / "tailscale-authkey"
+    key.unlink()
+    with pytest.raises(FleetError, match="tailscale_auth_key_file"):
+        load_settings(settings_path)
+    without_key_setting(settings_path)
+    with pytest.raises(FleetError, match="settings must set tailscale_auth_key_file"):
+        load_settings(settings_path)
+    loaded = load_settings(settings_path, tailscale_key_required=False)
+    with pytest.raises(FleetError, match="install media needs the Tailscale auth key"):
+        write_autoinstall(loaded, RELEASE, tmp_path / "out")
+
+
+def test_a_key_that_is_present_is_still_read_and_checked_when_provisioning(settings_path):
+    assert load_settings(settings_path, tailscale_key_required=False)["tailscale_auth_key"] == "tskey-auth-testvalue"
+    secret(settings_path.parent / "tailscale-authkey", "not-a-tailscale-key\n")
+    with pytest.raises(FleetError, match="single tskey- line"):
+        load_settings(settings_path, tailscale_key_required=False)
+    # A key file that others can read is refused, not skipped.
+    secret(settings_path.parent / "tailscale-authkey", "tskey-auth-testvalue\n").chmod(0o644)
+    with pytest.raises(FleetError, match="0600"):
+        load_settings(settings_path, tailscale_key_required=False)
+
+
+def test_an_enrolled_host_is_left_alone_and_an_unenrolled_one_without_a_key_stops(monkeypatch):
+    commands = []
+    monkeypatch.setattr(PROVISION, "run", lambda command, **options: commands.append(command))
+    monkeypatch.setattr(PROVISION, "tailscale_backend", lambda: "Running")
+    PROVISION.ensure_tailscale_up({"hostname": "host", "tailscale_auth_key": None})
+    assert commands == []
+    monkeypatch.setattr(PROVISION, "tailscale_backend", lambda: "NeedsLogin")
+    with pytest.raises(PROVISION.ProvisionError, match="not connected and the settings carry no auth key"):
+        PROVISION.ensure_tailscale_up({"hostname": "host", "tailscale_auth_key": None})
+    assert commands == []
+
+
+def test_cli_provision_dry_run_and_bundle_work_without_the_key(settings_path, monkeypatch, tmp_path):
+    (settings_path.parent / "tailscale-authkey").unlink()
+    monkeypatch.setattr("fleet.runner.run", lambda *args, **kwargs: pytest.fail("contacted a host"))
+    dry = CliRunner().invoke(cli, ["ubuntu", "provision", "--settings", str(settings_path), "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    bundle = tmp_path / "bundle"
+    written = CliRunner().invoke(cli, ["ubuntu", "provision", "--settings", str(settings_path), "--bundle", str(bundle)])
+    assert written.exit_code == 0, written.output
+    shipped = json.loads((bundle / "settings.json").read_text())
+    assert shipped["tailscale_auth_key"] is None
+    PROVISION.validate_normalized(shipped, POLICY)
+    media = CliRunner().invoke(cli, ["ubuntu", "autoinstall", "--settings", str(settings_path)])
+    assert media.exit_code != 0 and "tailscale_auth_key_file" in media.output

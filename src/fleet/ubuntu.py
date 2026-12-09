@@ -99,13 +99,30 @@ def read_secret(value, base, label):
     return path.read_text()
 
 
-def normalize(raw, base):
+def tailscale_auth_key(raw, base, *, required):
+    """The key that joins the host to the tailnet, or None when it is not needed.
+
+    The key is used once, at the first join. The runbook has it deleted after
+    the install, so provisioning a host that is already on the tailnet must not
+    ask for it again. Building install media always needs it.
+    """
+    name = raw.get("tailscale_auth_key_file")
+    if name is None:
+        if required:
+            raise FleetError("settings must set tailscale_auth_key_file")
+        return None
+    if not required and not resolve_user_path(name, base).exists():
+        return None
+    return read_secret(name, base, "tailscale_auth_key_file").strip()
+
+
+def normalize(raw, base, *, tailscale_key_required=True):
     if not isinstance(raw, dict):
         raise FleetError("settings file must be a TOML table")
     unknown = sorted(set(raw) - ALLOWED_SETTINGS)
     if unknown:
         raise FleetError("unknown settings: " + ", ".join(unknown))
-    for key in ("hostname", "admin_user", "admin_keys_file", "tailscale_auth_key_file"):
+    for key in ("hostname", "admin_user", "admin_keys_file"):
         if key not in raw:
             raise FleetError(f"settings must set {key}")
     disk_fields = [key for key in ("disk_serial", "disk_path", "disk_id_path") if key in raw]
@@ -122,7 +139,7 @@ def normalize(raw, base):
         if line.strip() and not line.lstrip().startswith("#")
     ]
     admin_keys = list(dict.fromkeys(admin_keys))
-    auth = read_secret(raw["tailscale_auth_key_file"], base, "tailscale_auth_key_file").strip()
+    auth = tailscale_auth_key(raw, base, required=tailscale_key_required)
     disk_field = disk_fields[0]
     disk_value = raw[disk_field]
     if not isinstance(disk_value, str):
@@ -158,7 +175,8 @@ def normalize(raw, base):
     return settings
 
 
-def load_settings(path):
+def load_settings(path, *, tailscale_key_required=True):
+    """Read and check the private settings. Provisioning passes tailscale_key_required=False."""
     path = Path(path)
     assert_private_file(path, "settings file")
     try:
@@ -166,7 +184,7 @@ def load_settings(path):
         raw = parsed.unwrap() if hasattr(parsed, "unwrap") else dict(parsed)
     except tomlkit.exceptions.ParseError as error:
         raise FleetError("invalid settings TOML") from error
-    settings = normalize(raw, path.parent)
+    settings = normalize(raw, path.parent, tailscale_key_required=tailscale_key_required)
     module = provision_module()
     try:
         module.validate_normalized(settings, load_policy())
@@ -434,6 +452,8 @@ def default_autoinstall_output(settings_path, settings):
 
 
 def write_autoinstall(settings, release, output, *, media=False, settings_path=None):
+    if not settings.get("tailscale_auth_key"):
+        raise FleetError("install media needs the Tailscale auth key: set tailscale_auth_key_file")
     output = Path(output)
     assert_outside_checkout(output, "autoinstall output")
     if output.exists() and (output.is_symlink() or output.is_file()):

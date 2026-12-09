@@ -282,7 +282,8 @@ def ubuntu_provision(settings, host_name, bundle, dry_run):
         raise FleetError("pass only --dry-run, or one of --host and --bundle")
     if bool(host_name) == bool(bundle) and not dry_run:
         raise FleetError("pass --host to provision over SSH, or --bundle to write files for the console")
-    loaded = load_settings(settings)
+    # The auth key joins a new host to the tailnet. A host that is already on it does not need the key.
+    loaded = load_settings(settings, tailscale_key_required=False)
     if dry_run:
         click.echo(plan_text(), nl=False)
         click.echo("No host was contacted.")

@@ -23,7 +23,9 @@ disk_serial = "REPLACE_WITH_ID_SERIAL"
 # console_password_file = "console-password"
 
 # One-line Tailscale auth key. Prefer a short-lived key.
-# The autoinstall files contain this key. Delete them after the install.
+# The autoinstall files contain this key. Delete them, and this file, after
+# the install. Provisioning a host that is already on the tailnet does not
+# need the key.
 tailscale_auth_key_file = "tailscale-authkey"
 
 # Optional. Defaults are the factory repository and its default branch.

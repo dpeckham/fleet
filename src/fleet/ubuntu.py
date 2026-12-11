@@ -36,6 +36,7 @@ ALLOWED_SETTINGS = {
     "luks_passphrase_file", "console_password_file", "tailscale_auth_key_file",
     "management_interface", "locale", "keyboard", "timezone",
     "factory_url", "factory_ref", "factory_deploy_key", "factory_token_file",
+    "factory_projects", "factory_apps",
 }
 DEFAULT_FACTORY_URL = "https://github.com/dpeckham/factory.git"
 DEFAULT_FACTORY_REF = "main"
@@ -167,6 +168,16 @@ def normalize(raw, base, *, tailscale_key_required=True):
         "timezone": raw.get("timezone", "Etc/UTC"),
         "factory": factory,
     }
+    if "factory_projects" in raw or "factory_apps" in raw:
+        if "factory_projects" not in raw or "factory_apps" not in raw:
+            raise FleetError("set both factory_projects and factory_apps, or neither")
+        factory_config = {"apps": raw["factory_apps"], "projects": raw["factory_projects"]}
+        module = provision_module()
+        try:
+            module.validate_factory_config(factory_config)
+        except module.ProvisionError as error:
+            raise FleetError(str(error)) from error
+        settings["factory_config"] = factory_config
     if "luks_passphrase_file" in raw:
         phrase = read_secret(raw["luks_passphrase_file"], base, "luks_passphrase_file")
         if phrase.endswith("\n"):

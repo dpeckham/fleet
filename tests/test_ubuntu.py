@@ -637,3 +637,128 @@ def test_cli_provision_dry_run_and_bundle_work_without_the_key(settings_path, mo
     PROVISION.validate_normalized(shipped, POLICY)
     media = CliRunner().invoke(cli, ["ubuntu", "autoinstall", "--settings", str(settings_path)])
     assert media.exit_code != 0 and "tailscale_auth_key_file" in media.output
+
+
+FACTORY_CONFIG = {
+    "apps": {
+        "coder": {"client_id": "Iv23liPMQmj4HQkEdzSm", "private_key": "/etc/factory/github-app-coder.pem"},
+        "reviewer": {"client_id": "Iv23li5EfvA6IRJBPnel", "private_key": "/etc/factory/github-app-reviewer.pem"},
+    },
+    "projects": ["dpeckham/factory-pilot", "dpeckham/minibooks"],
+}
+FACTORY_CONFIG_TEXT = """[apps.coder]
+client_id = "Iv23liPMQmj4HQkEdzSm"
+private_key = "/etc/factory/github-app-coder.pem"
+
+[apps.reviewer]
+client_id = "Iv23li5EfvA6IRJBPnel"
+private_key = "/etc/factory/github-app-reviewer.pem"
+
+[[project]]
+repo = "dpeckham/factory-pilot"
+
+[[project]]
+repo = "dpeckham/minibooks"
+"""
+
+
+def with_factory_config(settings_path, projects=None, apps=None):
+    document = tomlkit.parse(settings_path.read_text())
+    document["factory_projects"] = FACTORY_CONFIG["projects"] if projects is None else projects
+    if apps is None:
+        apps = tomlkit.table()
+        for role, values in FACTORY_CONFIG["apps"].items():
+            entry = tomlkit.table()
+            entry.update(values)
+            apps[role] = entry
+    document["factory_apps"] = apps
+    settings_path.write_text(tomlkit.dumps(document))
+    settings_path.chmod(0o600)
+    return settings_path
+
+
+def factory_paths(tmp_path):
+    import grp
+    import os
+    group = grp.getgrgid(os.getgid()).gr_name
+    return PROVISION.Paths(factory_config=tmp_path / "etc" / "factory.toml", factory_group=group)
+
+
+def test_factory_config_renders_the_factory_format():
+    import tomllib
+    text = PROVISION.render_factory_config(FACTORY_CONFIG)
+    assert text == FACTORY_CONFIG_TEXT
+    parsed = tomllib.loads(text)
+    assert [entry["repo"] for entry in parsed["project"]] == FACTORY_CONFIG["projects"]
+    assert parsed["apps"]["reviewer"]["private_key"] == "/etc/factory/github-app-reviewer.pem"
+
+
+def test_settings_carry_the_factory_config_and_reject_half_of_it(settings_path):
+    assert "factory_config" not in load_settings(settings_path)
+    with_factory_config(settings_path)
+    assert load_settings(settings_path)["factory_config"] == FACTORY_CONFIG
+    document = tomlkit.parse(settings_path.read_text())
+    del document["factory_apps"]
+    settings_path.write_text(tomlkit.dumps(document))
+    with pytest.raises(FleetError, match="both factory_projects and factory_apps"):
+        load_settings(settings_path)
+
+
+@pytest.mark.parametrize("projects", [["not-a-repo"], ["owner/repo", "owner/repo"], ["owner/repo.git"], "owner/repo"])
+def test_settings_reject_bad_factory_projects(settings_path, projects):
+    with_factory_config(settings_path, projects=projects)
+    with pytest.raises(FleetError):
+        load_settings(settings_path)
+
+
+def test_settings_reject_a_relative_app_key_path(settings_path):
+    apps = {"coder": {"client_id": "Iv23a", "private_key": "coder.pem"},
+            "reviewer": {"client_id": "Iv23b", "private_key": "/etc/factory/github-app-reviewer.pem"}}
+    with_factory_config(settings_path, apps=apps)
+    with pytest.raises(FleetError, match="absolute path"):
+        load_settings(settings_path)
+
+
+def test_factory_config_is_written_atomically_with_mode_0640_and_is_idempotent(tmp_path, monkeypatch):
+    import os
+    paths = factory_paths(tmp_path)
+    monkeypatch.setattr(PROVISION.os, "chown", lambda *args: None)
+    settings = {"factory_config": FACTORY_CONFIG}
+    assert PROVISION.install_factory_config(settings, paths) is True
+    target = paths.factory_config
+    assert target.read_text() == FACTORY_CONFIG_TEXT
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    before = target.stat().st_ino
+    assert PROVISION.install_factory_config(settings, paths) is True
+    assert target.stat().st_ino == before
+    target.write_text("# edited by hand\n")
+    PROVISION.install_factory_config(settings, paths)
+    assert target.read_text() == FACTORY_CONFIG_TEXT
+    assert sorted(p.name for p in target.parent.iterdir()) == ["factory.toml"]
+    assert os.getuid() == target.stat().st_uid
+
+
+def test_factory_config_absent_leaves_an_existing_file_alone(tmp_path):
+    paths = factory_paths(tmp_path)
+    paths.factory_config.parent.mkdir(parents=True)
+    paths.factory_config.write_text("# written by hand\n")
+    assert PROVISION.install_factory_config({}, paths) is False
+    assert PROVISION.install_factory_config({"factory_config": None}, paths) is False
+    assert paths.factory_config.read_text() == "# written by hand\n"
+
+
+def test_render_factory_config_flag_prints_and_writes_nothing(settings_path, tmp_path):
+    import sys
+    with_factory_config(settings_path)
+    bundle = tmp_path / "bundle"
+    write_bundle(bundle, load_settings(settings_path))
+    script = ROOT / "scripts" / "ubuntu_provision.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--settings", str(bundle / "settings.json"), "--render-factory-config"],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == FACTORY_CONFIG_TEXT
+    cli_result = CliRunner().invoke(cli, ["ubuntu", "factory-config", "--settings", str(settings_path)])
+    assert cli_result.exit_code == 0, cli_result.output
+    assert cli_result.output == FACTORY_CONFIG_TEXT

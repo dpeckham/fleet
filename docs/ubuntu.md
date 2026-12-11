@@ -81,6 +81,46 @@ that one repository. Put the token alone in a mode-0600 file and set
 credential helper that stays in `/var/lib/fleet/private` and is not written
 into the factory checkout's git config.
 
+### Factory configuration
+
+The provisioner owns `/etc/factory/factory.toml` (root:factory, mode 0640),
+which lists the factory's GitHub Apps and the repositories it works on. It is
+rendered from the host's private settings, so a wipe and rebuild restores it:
+
+```toml
+factory_projects = ["owner/repo", "owner/other"]
+
+[factory_apps.coder]
+client_id = "Iv23exampleCoderClientId"
+private_key = "/etc/factory/github-app-coder.pem"
+
+[factory_apps.reviewer]
+client_id = "Iv23exampleReviewerClientId"
+private_key = "/etc/factory/github-app-reviewer.pem"
+```
+
+Set both `factory_projects` and `factory_apps`, or neither. When neither is
+set, provisioning leaves an existing `/etc/factory/factory.toml` alone. The
+file is written atomically after the factory checkout is installed, and a
+rerun rewrites it only when the content, owner, or mode differs. A hand edit
+on the host is replaced on the next run, so change the private settings
+instead.
+
+The GitHub App private keys (`private_key` above) are not in fleet and are not
+copied by provisioning. Put them on the host yourself, root:factory and
+readable by the factory group, at the paths the settings name. They are
+expected to exist before the factory runs.
+
+To see what would be written without contacting or changing a host:
+
+```sh
+fleet ubuntu factory-config --settings private/ubuntu/host.toml
+```
+
+On the host, the bundled provisioner prints the same file with
+`python3 ubuntu_provision.py --settings settings.json --render-factory-config`.
+Neither writes anything.
+
 ## Wipe and rebuild
 
 Back up first. [Operations](operations.md) lists the NixOS host's private

@@ -14,8 +14,10 @@ import json
 import os
 import platform
 import re
+import grp
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -31,6 +33,7 @@ PLAN = (
     "Install the pinned OpenTofu package. Do not plan or apply.",
     "Configure OpenSSH to the intersection of services/ssh/policy.json and this sshd.",
     "Clone or update the factory checkout and run scripts/install.sh.",
+    "Render /etc/factory/factory.toml from the private factory settings, when they are set.",
     "Drop new SSH connections that are not on the management interface.",
 )
 
@@ -41,6 +44,10 @@ DISK_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:+-]{1,256}$")
 FACTORY_URL_RE = re.compile(
     r"^(?:https://github.com/|git@github.com:)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$"
 )
+FACTORY_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+FACTORY_ROLES = ("coder", "reviewer")
+FACTORY_CLIENT_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
+FACTORY_KEY_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]{1,255}")
 INTERFACE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,14}$")
 MANAGED_SSHD = "# fleet-managed sshd configuration"
 SECRET_ENV = (
@@ -63,6 +70,8 @@ class Paths:
     apt_keyrings: Path = Path("/etc/apt/keyrings")
     share_keyrings: Path = Path("/usr/share/keyrings")
     apt_sources: Path = Path("/etc/apt/sources.list.d")
+    factory_config: Path = Path("/etc/factory/factory.toml")
+    factory_group: str = "factory"
 
     @property
     def private(self):
@@ -704,6 +713,98 @@ def sync_factory(settings, paths, known_hosts):
     run(["bash", str(script)], cwd=dest, env=base_env())
 
 
+def validate_factory_config(config):
+    """Check the factory host configuration: both GitHub Apps and the project list."""
+    if not isinstance(config, dict) or set(config) != {"apps", "projects"}:
+        raise ProvisionError("factory_config must set apps and projects")
+    apps = config["apps"]
+    if not isinstance(apps, dict) or set(apps) != set(FACTORY_ROLES):
+        raise ProvisionError("factory_apps must set coder and reviewer")
+    for role in FACTORY_ROLES:
+        app = apps[role]
+        if not isinstance(app, dict) or set(app) != {"client_id", "private_key"}:
+            raise ProvisionError(f"factory_apps.{role} must set client_id and private_key")
+        if not isinstance(app["client_id"], str) or not FACTORY_CLIENT_ID_RE.fullmatch(app["client_id"]):
+            raise ProvisionError(f"factory_apps.{role}.client_id is not a GitHub App client id")
+        key = app["private_key"]
+        if not isinstance(key, str) or not FACTORY_KEY_PATH_RE.fullmatch(key) or ".." in key:
+            raise ProvisionError(f"factory_apps.{role}.private_key must be an absolute path")
+    projects = config["projects"]
+    if not isinstance(projects, list):
+        raise ProvisionError("factory_projects must be a list of owner/name repositories")
+    seen = set()
+    for repo in projects:
+        if (
+            not isinstance(repo, str) or not FACTORY_REPO_RE.fullmatch(repo)
+            or repo.endswith(".git") or ".." in repo
+        ):
+            raise ProvisionError(f"factory_projects entry {repo!r} must look like owner/name")
+        if repo.lower() in seen:
+            raise ProvisionError(f"factory_projects lists {repo} twice")
+        seen.add(repo.lower())
+    return config
+
+
+def render_factory_config(config):
+    """Render /etc/factory/factory.toml in the format the factory's config parser reads."""
+    validate_factory_config(config)
+    lines = []
+    for role in FACTORY_ROLES:
+        if lines:
+            lines.append("")
+        app = config["apps"][role]
+        lines.append(f"[apps.{role}]")
+        lines.append(f'client_id = "{app["client_id"]}"')
+        lines.append(f'private_key = "{app["private_key"]}"')
+    for repo in config["projects"]:
+        lines.append("")
+        lines.append("[[project]]")
+        lines.append(f'repo = "{repo}"')
+    return "\n".join(lines) + "\n"
+
+
+def install_factory_config(settings, paths):
+    """Write /etc/factory/factory.toml (root:<factory group>, 0640) atomically.
+
+    Without factory_config in the settings an existing file is left alone.
+    The GitHub App private keys the file points at are not managed here; they
+    must already be on the host.
+    """
+    config = settings.get("factory_config")
+    if config is None:
+        return False
+    content = render_factory_config(config)
+    path = Path(paths.factory_config)
+    try:
+        gid = grp.getgrnam(paths.factory_group).gr_gid
+    except KeyError as error:
+        raise ProvisionError(f"group {paths.factory_group} does not exist; the factory is not installed") from error
+    if path.is_symlink():
+        raise ProvisionError(f"{path} is a symlink; refusing to replace it")
+    if path.exists():
+        current = path.stat()
+        if (
+            path.is_file() and path.read_text() == content
+            and stat.S_IMODE(current.st_mode) == 0o640
+            and current.st_uid == os.geteuid() and current.st_gid == gid
+        ):
+            return True
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o640)
+        os.chown(temporary, 0, gid)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
+
+
 def _string(value, label):
     if not isinstance(value, str) or not value:
         raise ProvisionError(f"{label} must be a non-empty string")
@@ -776,6 +877,8 @@ def validate_normalized(settings, policy):
         or "PRIVATE KEY" in token or len(token) > 300
     ):
         raise ProvisionError("factory token must be a single line")
+    if settings.get("factory_config") is not None:
+        validate_factory_config(settings["factory_config"])
     return settings
 
 
@@ -874,6 +977,8 @@ def provision(settings, release, policy, known_hosts, *, paths=None, machine=Non
             configure_ssh(settings, policy, release, paths)
             ensure_tailscale_up(settings)
             sync_factory(settings, paths, known_hosts)
+            if install_factory_config(settings, paths):
+                print(f"Factory configuration: {paths.factory_config}")
             if tailscale_backend() != "Running":
                 raise ProvisionError("Tailscale is not running; SSH was not restricted")
             print(
@@ -908,12 +1013,32 @@ def main(argv=None):
     parser.add_argument("--release", type=Path)
     parser.add_argument("--policy", type=Path)
     parser.add_argument("--known-hosts", type=Path)
+    parser.add_argument(
+        "--render-factory-config", action="store_true",
+        help="Print the /etc/factory/factory.toml these settings would write, and exit. Writes nothing.",
+    )
     args = parser.parse_args(argv)
     if args.plan:
         print("\n".join(f"{index}. {step}" for index, step in enumerate(PLAN, 1)))
         return 0
     if args.settings is None:
         parser.error("--settings is required")
+    if args.render_factory_config:
+        try:
+            settings = load_settings_json(args.settings)
+            config = settings.get("factory_config") if isinstance(settings, dict) else None
+            if config is None:
+                print(
+                    "No factory_config in these settings; an existing "
+                    "/etc/factory/factory.toml would be left alone.",
+                    file=sys.stderr,
+                )
+                return 2
+            sys.stdout.write(render_factory_config(config))
+        except ProvisionError as error:
+            print(f"ubuntu provision: {error}", file=sys.stderr)
+            return 1
+        return 0
     try:
         if os.geteuid() != 0:
             raise ProvisionError("run the Ubuntu provisioner as root")

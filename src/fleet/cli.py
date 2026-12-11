@@ -242,6 +242,25 @@ def ubuntu():
     """Build Ubuntu autoinstall media and provision an installed Ubuntu host."""
 
 
+@ubuntu.command("factory-config", context_settings=CONTEXT, epilog=examples(
+    "fleet ubuntu factory-config --settings private/ubuntu/host.toml",
+))
+@click.option("--settings", required=True, type=click.Path(exists=True, dir_okay=False),
+              help="Mode-0600 private install settings. Never commit this file.")
+def ubuntu_factory_config(settings):
+    """Print the /etc/factory/factory.toml these settings would write. Writes nothing."""
+    from .ubuntu import load_settings, provision_module
+
+    loaded = load_settings(settings, tailscale_key_required=False)
+    config = loaded.get("factory_config")
+    if config is None:
+        raise FleetError(
+            "settings have no factory_projects/factory_apps; an existing /etc/factory/factory.toml "
+            "would be left alone"
+        )
+    click.echo(provision_module().render_factory_config(config), nl=False)
+
+
 @ubuntu.command("autoinstall", context_settings=CONTEXT, epilog=examples(
     "fleet ubuntu autoinstall --settings private/ubuntu/host.toml",
     "fleet ubuntu autoinstall --settings private/ubuntu/host.toml --media",
